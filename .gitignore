@@ -1,0 +1,19 @@
+# PlatformIO / ESP32
+.pio/
+.vscode/.browse.c_cpp.db*
+
+# Flutter / Android / Gradle
+**/build/
+**/.dart_tool/
+**/.flutter-plugins*
+**/.gradle/
+**/android/.gradle/
+**/android/local.properties
+**/*.apk
+**/*.aab
+
+# Archive & OS junk
+*.rar
+*.zip
+.DS_Store
+Thumbs.db

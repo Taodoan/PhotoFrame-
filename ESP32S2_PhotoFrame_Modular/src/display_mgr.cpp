@@ -1,0 +1,392 @@
+#include <LittleFS.h>
+#include "display_mgr.h"
+#include "storage_mgr.h"
+#include "app_state.h"
+#include "wifi_mgr.h"
+#include <WiFi.h>
+#include <math.h>
+#include <vector>
+
+LGFX tft;
+
+struct AnimFrameDesc {
+  uint32_t offset;
+  uint32_t size;
+  uint16_t delayMs;
+};
+
+static String animActivePath = "";
+static AnimFrameDesc animFrames[24];
+static uint8_t animFrameCount = 0;
+static uint8_t animCurIndex = 0;
+static uint32_t animLastTick = 0;
+static String animCaption = "";
+static std::vector<uint8_t> animFrameBuf;
+
+static void stopAnimationState() {
+  animActivePath = "";
+  animFrameCount = 0;
+  animCurIndex = 0;
+  animCaption = "";
+  animFrameBuf.clear();
+  animFrameBuf.shrink_to_fit();
+}
+
+static String readMediaNote(const String &mediaPath) {
+  String np = notePathForMedia(mediaPath);
+  if (!LittleFS.exists(np)) return "";
+  File nf = LittleFS.open(np, "r");
+  if (!nf) return "";
+  String s = nf.readString();
+  nf.close();
+  s.trim();
+  return s;
+}
+
+void drawCaptionBanner(const String &text) {
+  if (text.isEmpty()) return;
+  String line = text;
+  if (line.length() > 32) {
+    line = line.substring(0, 30) + "..";
+  }
+  tft.startWrite();
+  tft.fillRoundRect(6, 208, 228, 26, 7, TFT_BLACK);
+  tft.drawRoundRect(6, 208, 228, 26, 7, TFT_CYAN);
+  tft.setFont(&fonts::Font2);
+  tft.setTextSize(1);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(line, 120, 221);
+  tft.endWrite();
+}
+
+static bool drawSinglePfaFrame(File &f, const AnimFrameDesc &desc) {
+  if (desc.size < 64 || desc.size > 90000) return false;
+  if (animFrameBuf.size() < desc.size) {
+    animFrameBuf.resize(desc.size);
+  }
+  if (!f.seek(desc.offset)) return false;
+  if (f.read(animFrameBuf.data(), desc.size) != desc.size) return false;
+  bool ok = tft.drawJpg(animFrameBuf.data(), desc.size, 0, 0);
+  if (ok && !animCaption.isEmpty()) {
+    drawCaptionBanner(animCaption);
+  }
+  return ok;
+}
+
+static bool loadAndStartPfa(const String &path) {
+  stopAnimationState();
+  File f = LittleFS.open(path, "r");
+  if (!f) return false;
+  size_t total = f.size();
+  uint8_t hdr[8];
+  if (total < 20 || f.read(hdr, 8) != 8) {
+    f.close();
+    return false;
+  }
+  if (hdr[0] != 'P' || hdr[1] != 'F' || hdr[2] != 'A' || hdr[3] != '1') {
+    f.close();
+    return false;
+  }
+  uint8_t count = hdr[4];
+  uint16_t defDelay = (uint16_t)hdr[5] | ((uint16_t)hdr[6] << 8);
+  if (defDelay < 50) defDelay = 100;
+  if (count < 1 || count > 24) {
+    f.close();
+    return false;
+  }
+
+  size_t pos = 8;
+  for (uint8_t i = 0; i < count; ++i) {
+    if (pos + 6 > total) {
+      f.close();
+      return false;
+    }
+    f.seek(pos);
+    uint8_t fhdr[6];
+    if (f.read(fhdr, 6) != 6) {
+      f.close();
+      return false;
+    }
+    uint16_t dMs = (uint16_t)fhdr[0] | ((uint16_t)fhdr[1] << 8);
+    if (dMs < 50) dMs = defDelay;
+    if (dMs > 3000) dMs = 3000;
+    uint32_t fSize = (uint32_t)fhdr[2] |
+                     ((uint32_t)fhdr[3] << 8) |
+                     ((uint32_t)fhdr[4] << 16) |
+                     ((uint32_t)fhdr[5] << 24);
+    if (fSize < 64 || pos + 6 + fSize > total) {
+      f.close();
+      return false;
+    }
+    animFrames[i].offset = pos + 6;
+    animFrames[i].size = fSize;
+    animFrames[i].delayMs = dMs;
+    pos += 6 + fSize;
+  }
+
+  animCaption = readMediaNote(path);
+  bool ok = drawSinglePfaFrame(f, animFrames[0]);
+  f.close();
+  if (!ok) {
+    stopAnimationState();
+    return false;
+  }
+  animActivePath = path;
+  animFrameCount = count;
+  animCurIndex = 0;
+  animLastTick = millis();
+  return true;
+}
+
+bool isAnimationPlaying() {
+  return animFrameCount >= 2 && !animActivePath.isEmpty();
+}
+
+void tickAnimation() {
+  if (animFrameCount < 2 || animActivePath.isEmpty()) return;
+  uint32_t now = millis();
+  if (now - animLastTick < animFrames[animCurIndex].delayMs) return;
+
+  animLastTick = now;
+  animCurIndex = (animCurIndex + 1) % animFrameCount;
+  File f = LittleFS.open(animActivePath, "r");
+  if (!f) {
+    stopAnimationState();
+    return;
+  }
+  drawSinglePfaFrame(f, animFrames[animCurIndex]);
+  f.close();
+}
+
+void initDisplay() {
+  tft.begin();
+  tft.setRotation(0);
+  tft.setFont(&fonts::Font2);
+  tft.setTextSize(1);
+  tuneST7789DeepBlack();
+#if TFT_BL_PIN >= 0
+  tft.setBrightness(brightnessToPwm(currentBrightness));
+#endif
+  showStatus("Booting...", TFT_CYAN);
+}
+
+uint8_t brightnessToPwm(uint8_t pct) {
+  if (pct == 0) return 0;
+  if (pct >= 100) return 255;
+  float norm = pct / 100.0f;
+  int pwm = (int)(powf(norm, 2.2f) * 255.0f + 0.5f);
+  return (uint8_t)constrain(pwm, 2, 255);
+}
+
+void tuneST7789DeepBlack() {
+  tft.startWrite();
+  tft.writeCommand(0x26); // GAMSET G2.2
+  tft.writeData(0x01);
+  tft.writeCommand(0xBB); // VCOMS ~0.70V giảm hở sáng nền đen IPS
+  tft.writeData(0x18);
+  tft.endWrite();
+}
+
+void showStatus(const char *msg, uint32_t color) {
+  stopAnimationState();
+  tft.fillScreen(TFT_BLACK);
+  tft.setFont(&fonts::Font2);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(color);
+  tft.setTextSize(1);
+  tft.drawString(msg, tft.width() / 2, tft.height() / 2);
+}
+
+void showNetworkSplash(const char *line1, const char *line2, uint32_t color) {
+  stopAnimationState();
+  tft.fillScreen(TFT_BLACK);
+  tft.setFont(&fonts::Font2);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(color);
+  tft.setTextSize(1);
+  tft.drawString(line1, tft.width() / 2, tft.height() / 2 - 14);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(line2, tft.width() / 2, tft.height() / 2 + 14);
+}
+
+bool renderPhoto(const String &path, bool showLoading, bool useFade) {
+  if (path.isEmpty() || !LittleFS.exists(path)) return false;
+
+  if (showLoading) {
+    showStatus("Loading...", TFT_YELLOW);
+    delay(50);
+  }
+
+  uint8_t targetDuty = brightnessToPwm(currentBrightness);
+
+#if TFT_BL_PIN >= 0
+  if (useFade && !showLoading && targetDuty > 0) {
+    const int steps = 12;
+    for (int i = steps - 1; i >= 0; --i) {
+      tft.setBrightness((targetDuty * i) / steps);
+      delay(10);
+    }
+  }
+#endif
+
+  bool ok = false;
+  if (path.endsWith(".pfa")) {
+    ok = loadAndStartPfa(path);
+  } else {
+    stopAnimationState();
+    if (path.endsWith(".jpg") || path.endsWith(".jpeg")) {
+      ok = tft.drawJpgFile(LittleFS, path.c_str(), 0, 0);
+    } else if (path.endsWith(".bmp")) {
+      ok = tft.drawBmpFile(LittleFS, path.c_str(), 0, 0);
+    }
+    if (ok) {
+      String note = readMediaNote(path);
+      if (!note.isEmpty()) {
+        drawCaptionBanner(note);
+      }
+    }
+  }
+  if (!ok) showStatus("Image Error", TFT_RED);
+
+#if TFT_BL_PIN >= 0
+  if (useFade && !showLoading && targetDuty > 0) {
+    const int steps = 12;
+    for (int i = 1; i <= steps; ++i) {
+      tft.setBrightness((targetDuty * i) / steps);
+      delay(10);
+    }
+  } else {
+    tft.setBrightness(targetDuty);
+  }
+#endif
+
+  return ok;
+}
+
+void drawBootHoldProgress(uint8_t percent, bool isDanger, bool resetTrack) {
+  if (percent > 100) percent = 100;
+  const int bx = 18;
+  const int by = 186;
+  const int bw = 204;
+  const int bh = 14;
+  const int r  = 7;
+  const int innerW = bw - 4;
+  const int fillW = (innerW * percent) / 100;
+
+  tft.startWrite();
+  if (resetTrack || percent == 0) {
+    tft.fillRoundRect(bx + 1, by + 1, bw - 2, bh - 2, r - 1, TFT_BLACK);
+  }
+  uint32_t borderColor = TFT_DARKGREY;
+  if (percent >= 100) {
+    borderColor = isDanger ? TFT_RED : TFT_GREEN;
+  } else if (percent > 0) {
+    borderColor = isDanger ? TFT_ORANGE : TFT_CYAN;
+  }
+  tft.drawRoundRect(bx, by, bw, bh, r, borderColor);
+
+  if (fillW > 0) {
+    uint32_t barColor = isDanger ? TFT_ORANGE : TFT_CYAN;
+    if (percent >= 100) barColor = isDanger ? TFT_RED : TFT_GREEN;
+    int fillR = (fillW < (bh - 4)) ? (fillW / 2) : (r - 2);
+    tft.fillRoundRect(bx + 2, by + 2, fillW, bh - 4, fillR, barColor);
+  }
+  tft.endWrite();
+}
+
+void drawBootMenuScreen() {
+  stopAnimationState();
+  tft.fillScreen(TFT_BLACK);
+  tft.setFont(&fonts::Font2);
+  tft.setTextSize(1);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(TFT_CYAN);
+  tft.drawString("CHON CHE DO", 120, 12);
+  tft.drawLine(18, 36, 222, 36, TFT_DARKGREY);
+
+  const char* items[2] = {
+    "1. QR Ket noi App",
+    "2. Xoa Key bao mat"
+  };
+
+  for (int i = 0; i < 2; ++i) {
+    int y = 56 + i * 52;
+    bool sel = ((int)bootMenuState == i + 1);
+    if (sel) {
+      tft.fillRoundRect(12, y, 216, 40, 8, (i == 1) ? TFT_ORANGE : TFT_CYAN);
+      tft.setTextColor(TFT_BLACK);
+    } else {
+      tft.drawRoundRect(12, y, 216, 40, 8, TFT_DARKGREY);
+      tft.setTextColor(TFT_LIGHTGREY);
+    }
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString(items[i], 120, y + 20);
+  }
+
+  drawBootHoldProgress(0, bootMenuState == MENU_RESET_KEYS);
+
+  tft.setFont(&fonts::Font2);
+  tft.setTextDatum(BC_DATUM);
+  tft.setTextColor(TFT_YELLOW);
+  tft.setTextSize(1);
+  tft.drawString("Nhan: Doi muc | Giu 3s: Chon", 120, 234);
+}
+
+void drawAppPairQrScreen() {
+  stopAnimationState();
+  bootMenuState = MENU_NONE;
+  qrMode = QR_APP_PAIR;
+  qrShownAt = millis();
+
+  char pinBuf[7];
+  snprintf(pinBuf, sizeof(pinBuf), "%06u", (unsigned)(esp_random() % 1000000));
+  currentPairPin = String(pinBuf);
+
+  bool inSta = (WiFi.status() == WL_CONNECTED && !apRunning);
+  if (!inSta && !apRunning) {
+    startPureAPMode();
+  }
+  String ip = inSta ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
+
+  String payload;
+  if (inSta) {
+    payload = "{\"t\":\"pf\",\"ip\":\"" + ip + "\",\"pin\":\"" + currentPairPin + "\"}";
+  } else {
+    payload = "{\"t\":\"pf\",\"ip\":\"" + ip + "\",\"ap\":\"" + apSsid + "\",\"pw\":\"" + apPass + "\",\"pin\":\"" + currentPairPin + "\"}";
+  }
+
+  tft.fillScreen(TFT_WHITE);
+  tft.qrcode(payload.c_str(), 27, 4, 185, 5);
+
+  tft.setFont(&fonts::Font2);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextSize(1);
+  if (inSta) {
+    tft.setTextColor(TFT_BLACK, TFT_WHITE);
+    tft.drawString("QR Ket noi App (Wi-Fi)", 120, 189);
+    tft.setTextColor(TFT_DARKGREEN, TFT_WHITE);
+    tft.drawString(ip + " | PIN:" + currentPairPin, 120, 206);
+    tft.setTextColor(TFT_DARKGREY, TFT_WHITE);
+    tft.drawString("Nhan nut 0 de dong", 120, 223);
+  } else {
+    tft.setTextColor(TFT_BLUE, TFT_WHITE);
+    tft.drawString(apSsid + " | MK:" + apPass, 120, 189);
+    tft.setTextColor(TFT_DARKGREEN, TFT_WHITE);
+    tft.drawString(ip + " | PIN:" + currentPairPin, 120, 206);
+    tft.setTextColor(TFT_DARKGREY, TFT_WHITE);
+    tft.drawString("Quet App: Noi Wi-Fi + App", 120, 223);
+  }
+}
+
+void closeQrAndRestore() {
+  bootMenuState = MENU_NONE;
+  qrMode = QR_NONE;
+  triggerQrClose = false;
+  currentPairPin = "";
+  if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
+    renderPhoto(activeFile, false, true);
+  } else {
+    showStatus("Frame Ready", TFT_GREEN);
+  }
+}

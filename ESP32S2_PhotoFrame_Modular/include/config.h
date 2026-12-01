@@ -1,0 +1,32 @@
+#pragma once
+
+// ---------------- CẤU HÌNH PHẦN CỨNG & CHÂN PIN ----------------
+#define TFT_SCLK_PIN    12
+#define TFT_MOSI_PIN    11
+#define TFT_MISO_PIN    -1
+#define TFT_DC_PIN      14
+#define TFT_CS_PIN      13
+#define TFT_RST_PIN     15
+#define TFT_BL_PIN      16
+#define BUTTON_BOOT_PIN 0
+#define BOOT_HOLD_MS    3000       // Giữ nút BOOT 3 giây để kích hoạt mục đang chọn
+#define MENU_TIMEOUT_MS 15000      // Tự thoát menu sau 15 giây nếu không thao tác
+
+// ---------------- TINH CHỈNH SPI ----------------
+#define TFT_SPI_FREQ    20000000   // 20 MHz ổn định trên dây jumper (có thể tăng 40000000 nếu dây ngắn)
+#define TFT_USE_DMA     0          // 0 = tắt DMA khi chạy chung Wi-Fi
+
+// ---------------- CHẾ ĐỘ PORTAL & WI-FI ----------------
+#define PORTAL_FAKE_INTERNET 1     // 1 = giả lập có Internet cho URL dò mạng (không bật popup, không đẩy sang 4G)
+#define AP_TX_POWER        WIFI_POWER_11dBm    // Công suất phát AP 11 dBm ổn định (tăng lên WIFI_POWER_15dBm nếu sóng yếu)
+#define STA_TX_POWER       WIFI_POWER_19_5dBm  // Công suất tối đa khi bắt Wi-Fi nhà
+#define WIFI_SSID       "ESP32S2_Frame"
+#define WIFI_PASS       "12345678"
+#define MDNS_HOSTNAME   "photoframe"
+#define DNS_PORT        53
+
+// ---------------- LƯU TRỮ & HỆ THỐNG ----------------
+#define PHOTO_PREFIX    "/photo_"
+#define MAX_UPLOAD_SIZE (300 * 1024)
+#define FORMAT_FS_ON_FAIL 1
+#define QR_TIMEOUT_MS   90000

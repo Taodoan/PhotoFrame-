@@ -1,0 +1,205 @@
+class AppStrings {
+  final String code;
+  const AppStrings(this.code);
+
+  bool get isVi => code != 'en';
+
+  static const vi = AppStrings('vi');
+  static const en = AppStrings('en');
+
+  // Tabs
+  String get tabStudio => isVi ? 'Biên tập' : 'Studio';
+  String get tabGallery => isVi ? 'Bộ sưu tập' : 'Gallery';
+  String get tabDevice => isVi ? 'Thiết bị' : 'Device';
+
+  // Connection banner
+  String get checkingConn =>
+      isVi ? 'Đang kiểm tra kết nối...' : 'Checking connection...';
+  String onlineStatus(String ssid, String ip) => 'Online: $ssid ($ip)';
+  String apStatus(String ssid) =>
+      isVi ? 'AP trực tiếp: $ssid' : 'Direct AP: $ssid';
+  String disconnectedFrom(String host) =>
+      isVi ? 'Chưa kết nối tới $host' : 'Disconnected from $host';
+  String get lockedMsg => isVi
+      ? 'Khung đang khóa bảo mật — Quét QR hoặc nhập PIN 6 số'
+      : 'Frame is locked — Scan QR or enter 6-digit PIN';
+  String get scanQrBtn => isVi ? 'Quét QR' : 'Scan QR';
+  String get retryBtn => isVi ? 'Thử lại' : 'Retry';
+
+  // Editor modes
+  String get modePhotoStudio => isVi ? '📸 Ảnh & Polaroid' : '📸 Photo & Polaroid';
+  String get modeMiniGif => isVi ? '🎞️ Ảnh động (GIF)' : '🎞️ Mini GIF';
+
+  // Editor
+  String get pickGallery => isVi ? 'Thư viện' : 'Photos';
+  String get pickCamera => isVi ? 'Chụp ảnh' : 'Camera';
+  String get canvasEmptyHint => isVi
+      ? 'Chọn ảnh từ Thư viện hoặc Chụp ảnh\nđể cắt vuông 240×240, bọc Polaroid & ký tên'
+      : 'Pick from Photos or Camera\nto crop 240×240, add Polaroid & sign';
+  String get toolCrop => isVi ? 'Cắt & Khung' : 'Crop & Frame';
+  String get toolText => isVi ? 'Chữ kỷ niệm' : 'Story Note';
+  String get toolPolaroidText => isVi ? 'Chữ Polaroid' : 'Polaroid Note';
+  String get toolExport => isVi ? 'Màu & Xuất' : 'Filter & HQ';
+  String get rotate90 => isVi ? 'Xoay 90°' : 'Rotate 90°';
+  String get panPhoto => isVi ? 'Kéo ảnh' : 'Pan photo';
+  String get fitCanvas => isVi ? 'Fit khung' : 'Fit frame';
+  String get resetZoom => isVi ? 'Reset zoom' : 'Reset zoom';
+  String get zoomLabel => isVi ? 'Phóng to' : 'Zoom';
+  String get polaroidChip => isVi ? '🖼️ Viền Polaroid' : '🖼️ Polaroid Frame';
+  String get polaroidWriteShortcut =>
+      isVi ? '✍️ Ghi chữ Polaroid' : '✍️ Write on Polaroid';
+  String get polaroidSeparateBadge => isVi
+      ? '🖼️ Đang chỉnh chữ riêng của khung Polaroid — kéo tự do mọi vị trí trong khung'
+      : '🖼️ Editing separate Polaroid text — drag freely anywhere inside frame';
+  String get freeNoteSeparateBadge => isVi
+      ? '📸 Đang chỉnh chữ ảnh không khung (lưu độc lập với khung Polaroid)'
+      : '📸 Editing frameless photo note (saved separately from Polaroid)';
+  String get filterSectionLabel => isVi ? 'Bộ lọc màu nhanh' : 'Quick Color Filters';
+  String get filterNone => isVi ? 'Gốc' : 'Original';
+  String get filterVivid => isVi ? 'Anime rực rỡ' : 'Anime Vivid';
+  String get filterWarm => isVi ? 'Ấm áp' : 'Warm';
+  String get filterVintage => isVi ? 'Vintage' : 'Vintage';
+  String get filterBw => isVi ? 'Đen trắng' : 'B&W';
+  String get editorGestureTip => isVi
+      ? 'Kéo 4 góc chữ L xanh để chỉnh khung • Chạm đúp hoặc dùng 2 ngón tay để zoom • Kéo chữ tự do.'
+      : 'Drag 4 cyan L-corners to resize • Double-tap or pinch with 2 fingers to zoom • Drag text freely.';
+
+  // Text & Handwriting overlay
+  String get storyTextPh =>
+      isVi ? 'Nhập chữ kỷ niệm...' : 'Enter story text...';
+  String get fontLabel => isVi ? 'Kiểu chữ' : 'Mode / Font';
+  String get fontSans => isVi ? 'Hiện đại' : 'Sans';
+  String get fontSerif => isVi ? 'Cổ điển' : 'Serif';
+  String get fontMono => isVi ? 'Kỹ thuật' : 'Mono';
+  String get fontScript => isVi ? '✍️ Viết tay' : '✍️ Handwrite';
+  String get fontSizeLabel => isVi ? 'Cỡ chữ' : 'Size';
+  String get handPadHint => isVi
+      ? 'Dùng ngón tay viết chữ hoặc ký tên trực tiếp vào đây...'
+      : 'Write or draw your signature here with your finger...';
+  String get penWidthLabel => isVi ? 'Nét bút' : 'Pen width';
+  String get handScaleLabel => isVi ? 'Cỡ trên ảnh' : 'Sticker scale';
+  String get undoStrokeTip => isVi ? 'Xóa nét vừa viết' : 'Undo stroke';
+  String get clearPadBtn => isVi ? 'Xóa trắng' : 'Clear pad';
+  String get textColorLabel =>
+      isVi ? 'Màu chữ / Màu mực' : 'Text / Ink color';
+  String get customColorTitle =>
+      isVi ? 'Pha màu tùy chọn' : 'Custom Color Picker';
+  String get hexLabel => isVi ? 'Mã màu Hex' : 'Hex code';
+  String get applyColorBtn => isVi ? 'Chọn màu' : 'Apply';
+  String get textBgToggle => isVi ? 'Hộp nền chữ' : 'Background box';
+  String get textBgColorLabel => isVi ? 'Màu nền hộp' : 'Box color';
+  String get textBgRadiusLabel => isVi ? 'Bo góc' : 'Corner radius';
+
+  // Mini GIF / Animation
+  String get pickGifBtn => isVi ? 'Chọn ảnh GIF / WebP' : 'Pick GIF / WebP';
+  String get pickMultiPhotosBtn =>
+      isVi ? 'Ghép nhiều ảnh (2–12)' : 'Multi-Photo (2–12)';
+  String get gifEmptyHint => isVi
+      ? 'Chọn 1 file GIF/WebP động hoặc chọn 2–12 tấm ảnh\nđể tạo hoạt ảnh phát lặp mượt trên khung 240×240'
+      : 'Pick an animated GIF/WebP or 2–12 photos\nto create a looping 240×240 animation';
+  String get gifSpeedLabel => isVi ? 'Tốc độ chuyển frame' : 'Frame delay';
+  String get gifMaxFramesLabel => isVi ? 'Số frame tối đa' : 'Max frames';
+  String get gifPolaroidNoteTitle => isVi
+      ? '✍️ Chữ & Ký tên trên khung Polaroid'
+      : '✍️ Polaroid Caption & Signature';
+  String get gifPolaroidDragHint => isVi
+      ? 'Chạm & kéo chữ trực tiếp trên ô GIF để đặt vị trí bất kỳ trong khung Polaroid'
+      : 'Touch & drag text directly on the GIF box to move anywhere inside Polaroid';
+  String get sendGifToFrame =>
+      isVi ? 'Gửi ảnh động vào Khung' : 'Send Animation to Frame';
+
+  // Filter & Export
+  String get deepBlackTitle => isVi
+      ? '✨ Tăng độ sâu màu đen (IPS Deep Black)'
+      : '✨ IPS Deep Black & Rich Contrast';
+  String get deepBlackSub => isVi
+      ? 'Hạ nền tối + tăng 8% độ tươi màu cho tấm nền IPS ST7789'
+      : 'Crushes murky blacks + 8% saturation boost for ST7789 IPS';
+  String get hqSubsamplingTitle => isVi
+      ? '💎 Nén JPEG 4:4:4 sắc nét cao (Chống nhòe màu)'
+      : '💎 Ultra-Crisp JPEG 4:4:4 (No color blur)';
+  String get hqSubsamplingSub => isVi
+      ? 'Giảm kích thước đa bước khử răng cưa, giữ nguyên chi tiết viền mảnh'
+      : 'Multi-step anti-aliased downscaling with full 4:4:4 chroma';
+  String get preview240Btn =>
+      isVi ? 'Xem ảnh 240×240 thật' : 'Actual 240×240 Preview';
+  String get sendToFrame => isVi ? 'Gửi vào Khung' : 'Send to Frame';
+  String get sendRemoteBtn => isVi ? '☁️ Gửi từ xa' : '☁️ Send Remote';
+  String get sendingRemote => isVi ? 'Đang gửi qua mạng...' : 'Sending remotely...';
+  String get uploading =>
+      isVi ? 'Đang gửi vào khung...' : 'Uploading to Frame...';
+  String get connectToUpload =>
+      isVi ? 'Kết nối khung để gửi LAN' : 'Connect Frame for LAN';
+  String get choosePhotoFirst =>
+      isVi ? 'Hãy chọn một bức ảnh trước!' : 'Please pick a photo first!';
+
+  // Gallery & Playback
+  String get brightnessLabel => isVi ? 'Độ sáng' : 'Brightness';
+  String get slideshowStart => isVi ? 'Trình chiếu' : 'Slideshow';
+  String get slideshowStop => isVi ? 'Dừng chiếu' : 'Stop show';
+  String get shuffleTip => isVi ? 'Phát ngẫu nhiên' : 'Shuffle';
+  String get needTwoPhotos => isVi
+      ? 'Cần ít nhất 2 ảnh trên khung để bật trình chiếu.'
+      : 'At least 2 photos on Frame are required for slideshow.';
+  String galleryHeader(int count) =>
+      isVi ? 'BỘ SƯU TẬP TRÊN KHUNG ($count)' : 'PHOTOS ON FRAME ($count)';
+  String get emptyGalleryTitle =>
+      isVi ? 'Khung ảnh chưa có ảnh nào' : 'No photos on Frame yet';
+  String get emptyGallerySub => isVi
+      ? 'Qua tab Biên tập để cắt ảnh, thêm chữ kỷ niệm và gửi bức ảnh đầu tiên lên khung!'
+      : 'Open the Studio tab to crop a photo, add story notes, and upload your first memory!';
+  String deleteConfirmTitle(String name) =>
+      isVi ? 'Xóa khỏi khung ảnh?' : 'Delete from Frame?';
+  String deleteConfirmBody(String name) => isVi
+      ? 'Bạn có chắc muốn xóa $name khỏi bộ nhớ khung ảnh?'
+      : 'Remove $name from the Frame storage?';
+  String get cancel => isVi ? 'Hủy' : 'Cancel';
+  String get delete => isVi ? 'Xóa' : 'Delete';
+  String get close => isVi ? 'Đóng' : 'Close';
+
+  // Device, Wi-Fi & Remote Cloud Tab
+  String get connSectionTitle =>
+      isVi ? 'KẾT NỐI & ĐỊA CHỈ KHUNG ẢNH' : 'CONNECTION & FRAME ADDRESS';
+  String get changeHostBtn => isVi ? 'Đổi IP / Host' : 'Edit IP / Host';
+  String get pairSectionTitle =>
+      isVi ? 'GHÉP ĐÔI BẢO MẬT (QR HOẶC MÃ PIN)' : 'SECURITY PAIRING (QR OR PIN)';
+  String get pairHint => isVi
+      ? 'Trên khung ảnh: giữ nút BOOT 3 giây để hiện mã QR & PIN 6 số (nếu khung chưa có Wi-Fi, quét mã sẽ tự nối cả Wi-Fi lẫn App).'
+      : 'On Frame: hold BOOT for 3s to show QR & 6-digit PIN (auto-connects both Wi-Fi & App if Frame is offline).';
+  String get pinInputHint => isVi ? 'Mã PIN 6 số' : '6-digit PIN';
+  String get verifyPinBtn => isVi ? 'Ghép đôi PIN' : 'Verify PIN';
+  String get remoteQrTitle =>
+      isVi ? 'HIỂN THỊ MÃ QR LÊN MÀN HÌNH KHUNG' : 'SHOW QR ON FRAME SCREEN';
+  String get showAppQr => isVi ? 'Hiện QR Kết nối' : 'Show Connect QR';
+  String get hideQr => isVi ? 'Tắt QR' : 'Close QR';
+  String get homeWifiTitle => isVi
+      ? 'WI-FI NHÀ & MDNS (http://photoframe.local)'
+      : 'HOME WI-FI & MDNS (http://photoframe.local)';
+  String get scanWifiBtn => isVi ? 'Quét mạng Wi-Fi' : 'Scan Wi-Fi';
+  String get selectScannedWifi =>
+      isVi ? 'Chọn mạng Wi-Fi tìm thấy' : 'Select scanned network';
+  String get ssidLabel => isVi ? 'Tên Wi-Fi (SSID)' : 'Wi-Fi Name (SSID)';
+  String get passLabel => isVi ? 'Mật khẩu Wi-Fi' : 'Wi-Fi Password';
+  String get saveConnectBtn => isVi ? 'Lưu & Kết nối' : 'Save & Connect';
+  String get forgetWifiBtn => isVi ? 'Quên Wi-Fi' : 'Forget Wi-Fi';
+
+  // Remote Cloud Relay (Telegram Bot)
+  String get remoteCloudTitle => isVi
+      ? '☁️ GỬI ẢNH & LỜI NHẮN TỪ XA QUA INTERNET (TELEGRAM BOT)'
+      : '☁️ REMOTE PHOTO & MESSAGE RELAY (TELEGRAM BOT)';
+  String get remoteCloudGuide => isVi
+      ? 'Tạo bot miễn phí tại @BotFather lấy Bot Token, nhắn 1 tin bất kỳ vào bot rồi bấm "Tự lấy Chat ID". Lưu lên khung 1 lần là đi xa vẫn gửi được ảnh, Polaroid viết tay & ảnh động GIF về nhà!'
+      : 'Create a free bot via @BotFather, send any message to it, and tap "Auto-detect Chat ID". Sync once to Frame to send photos, Polaroids & GIFs from anywhere!';
+  String get remoteEnableToggle =>
+      isVi ? 'Tự động nhận ảnh từ xa trên Khung' : 'Auto-receive remote photos on Frame';
+  String get botTokenLabel => isVi ? 'Telegram Bot Token' : 'Telegram Bot Token';
+  String get chatIdLabel => isVi ? 'Chat ID được phép gửi' : 'Authorized Chat ID';
+  String get detectChatIdBtn => isVi ? '🔍 Tự lấy Chat ID' : '🔍 Auto-detect Chat ID';
+  String get syncRemoteToFrameBtn =>
+      isVi ? 'Đồng bộ lên Khung' : 'Sync to Frame';
+  String get checkRemoteNowBtn =>
+      isVi ? 'Kiểm tra tin mới ngay' : 'Check Now';
+  String get quickNoteHint =>
+      isVi ? 'Gửi nhanh lời nhắn chữ lên màn hình khung...' : 'Send a quick text note to Frame screen...';
+  String get sendNoteBtn => isVi ? 'Gửi lời nhắn' : 'Send Note';
+}
