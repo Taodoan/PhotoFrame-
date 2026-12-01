@@ -41,10 +41,12 @@ extern volatile bool triggerQrClose;
 extern volatile bool triggerPairSuccess;
 extern uint32_t qrShownAt;
 extern String currentPairPin;
+extern uint8_t pairPinFailCount;
 extern String pairedKeysRaw; // Danh sách deviceKey đã ghép đôi (ngăn cách bởi '\n')
 
 // Trạng thái nhận ảnh & lời nhắn từ xa qua Internet (Telegram Bot Relay)
 extern bool remoteEnabled;
+extern bool isRemoteBusy;
 extern String tgBotToken;
 extern String tgChatId;
 extern int64_t tgUpdateOffset;

@@ -15,6 +15,7 @@ struct AnimFrameDesc {
   uint16_t delayMs;
 };
 
+static File animFile;
 static String animActivePath = "";
 static AnimFrameDesc animFrames[24];
 static uint8_t animFrameCount = 0;
@@ -23,13 +24,30 @@ static uint32_t animLastTick = 0;
 static String animCaption = "";
 static std::vector<uint8_t> animFrameBuf;
 
-static void stopAnimationState() {
+void releaseAnimationBuffer() {
+  animFrameBuf.clear();
+  animFrameBuf.shrink_to_fit();
+}
+
+void stopAnimationPlayback() {
+  if (animFile) {
+    animFile.close();
+  }
   animActivePath = "";
   animFrameCount = 0;
   animCurIndex = 0;
   animCaption = "";
-  animFrameBuf.clear();
-  animFrameBuf.shrink_to_fit();
+  releaseAnimationBuffer();
+}
+
+void stopAnimationIfPath(const String &path) {
+  if (!path.isEmpty() && animActivePath == path) {
+    stopAnimationPlayback();
+  }
+}
+
+static void stopAnimationState() {
+  stopAnimationPlayback();
 }
 
 static String readMediaNote(const String &mediaPath) {
@@ -76,36 +94,36 @@ static bool drawSinglePfaFrame(File &f, const AnimFrameDesc &desc) {
 
 static bool loadAndStartPfa(const String &path) {
   stopAnimationState();
-  File f = LittleFS.open(path, "r");
-  if (!f) return false;
-  size_t total = f.size();
+  animFile = LittleFS.open(path, "r");
+  if (!animFile) return false;
+  size_t total = animFile.size();
   uint8_t hdr[8];
-  if (total < 20 || f.read(hdr, 8) != 8) {
-    f.close();
+  if (total < 20 || animFile.read(hdr, 8) != 8) {
+    stopAnimationState();
     return false;
   }
   if (hdr[0] != 'P' || hdr[1] != 'F' || hdr[2] != 'A' || hdr[3] != '1') {
-    f.close();
+    stopAnimationState();
     return false;
   }
   uint8_t count = hdr[4];
   uint16_t defDelay = (uint16_t)hdr[5] | ((uint16_t)hdr[6] << 8);
   if (defDelay < 50) defDelay = 100;
   if (count < 1 || count > 24) {
-    f.close();
+    stopAnimationState();
     return false;
   }
 
   size_t pos = 8;
   for (uint8_t i = 0; i < count; ++i) {
     if (pos + 6 > total) {
-      f.close();
+      stopAnimationState();
       return false;
     }
-    f.seek(pos);
+    animFile.seek(pos);
     uint8_t fhdr[6];
-    if (f.read(fhdr, 6) != 6) {
-      f.close();
+    if (animFile.read(fhdr, 6) != 6) {
+      stopAnimationState();
       return false;
     }
     uint16_t dMs = (uint16_t)fhdr[0] | ((uint16_t)fhdr[1] << 8);
@@ -116,7 +134,7 @@ static bool loadAndStartPfa(const String &path) {
                      ((uint32_t)fhdr[4] << 16) |
                      ((uint32_t)fhdr[5] << 24);
     if (fSize < 64 || pos + 6 + fSize > total) {
-      f.close();
+      stopAnimationState();
       return false;
     }
     animFrames[i].offset = pos + 6;
@@ -126,11 +144,14 @@ static bool loadAndStartPfa(const String &path) {
   }
 
   animCaption = readMediaNote(path);
-  bool ok = drawSinglePfaFrame(f, animFrames[0]);
-  f.close();
+  bool ok = drawSinglePfaFrame(animFile, animFrames[0]);
   if (!ok) {
     stopAnimationState();
     return false;
+  }
+  if (count < 2) {
+    // Ảnh PFA chỉ có 1 frame thì không cần giữ mở file nữa
+    animFile.close();
   }
   animActivePath = path;
   animFrameCount = count;
@@ -150,13 +171,16 @@ void tickAnimation() {
 
   animLastTick = now;
   animCurIndex = (animCurIndex + 1) % animFrameCount;
-  File f = LittleFS.open(animActivePath, "r");
-  if (!f) {
-    stopAnimationState();
-    return;
+  if (!animFile) {
+    animFile = LittleFS.open(animActivePath, "r");
+    if (!animFile) {
+      stopAnimationState();
+      return;
+    }
   }
-  drawSinglePfaFrame(f, animFrames[animCurIndex]);
-  f.close();
+  if (!drawSinglePfaFrame(animFile, animFrames[animCurIndex])) {
+    stopAnimationState();
+  }
 }
 
 void initDisplay() {
@@ -342,6 +366,7 @@ void drawAppPairQrScreen() {
   char pinBuf[7];
   snprintf(pinBuf, sizeof(pinBuf), "%06u", (unsigned)(esp_random() % 1000000));
   currentPairPin = String(pinBuf);
+  pairPinFailCount = 0;
 
   bool inSta = (WiFi.status() == WL_CONNECTED && !apRunning);
   if (!inSta && !apRunning) {
@@ -384,6 +409,7 @@ void closeQrAndRestore() {
   qrMode = QR_NONE;
   triggerQrClose = false;
   currentPairPin = "";
+  pairPinFailCount = 0;
   if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
     renderPhoto(activeFile, false, true);
   } else {

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../l10n/app_strings.dart';
 
 class QrScannerScreen extends StatefulWidget {
-  const QrScannerScreen({super.key});
+  final AppStrings s;
+
+  const QrScannerScreen({super.key, this.s = AppStrings.vi});
 
   @override
   State<QrScannerScreen> createState() => _QrScannerScreenState();
@@ -23,7 +26,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text('Quét mã QR trên Khung ảnh'),
+        title: Text(widget.s.qrScannerTitle),
         backgroundColor: const Color(0xFF0E131F),
         actions: [
           IconButton(
@@ -69,10 +72,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: Colors.white12),
               ),
-              child: const Text(
-                'Giữ nút BOOT 3 giây trên khung ảnh để mở mã QR, sau đó đưa camera vào quét kết nối',
+              child: Text(
+                widget.s.qrScannerHint,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white70, fontSize: 13),
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
               ),
             ),
           ),

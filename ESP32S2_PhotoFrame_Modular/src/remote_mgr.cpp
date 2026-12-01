@@ -3,11 +3,115 @@
 #include "app_state.h"
 #include "storage_mgr.h"
 #include "display_mgr.h"
+#include "wifi_mgr.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <LittleFS.h>
 
 static uint32_t lastRemotePollAt = 0;
+
+enum RemoteDlStatus {
+  REMOTE_DL_OK = 0,
+  REMOTE_DL_NET_ERR = 1,
+  REMOTE_DL_TOO_LARGE = 2,
+  REMOTE_DL_FS_FULL = 3
+};
+
+// Nhường CPU xen kẽ khi chờ socket TLS để GIF không khựng, nút BOOT và HTTP LAN vẫn phản hồi mượt
+static void remoteCooperativeYield() {
+  checkBootButton();
+  if (dnsPortalRunning) {
+    dnsServer.processNextRequest();
+  }
+  server.handleClient();
+  if (bootMenuState == MENU_NONE && qrMode == QR_NONE && ESP.getFreeHeap() >= 44000) {
+    tickAnimation();
+  }
+  delay(2);
+}
+
+// Kiểm tra và dọn bộ đệm tạm trước khi mở kết nối mbedTLS (~40KB RAM trên ESP32-S2 không PSRAM)
+static bool ensureHeapForTls() {
+  if (ESP.getFreeHeap() < 60000 || ESP.getMaxAllocHeap() < 38000) {
+    releaseAnimationBuffer();
+  }
+  return ESP.getFreeHeap() >= 48000 && ESP.getMaxAllocHeap() >= 34000;
+}
+
+// Kiểm tra danh sách Chat ID hợp lệ (bắt buộc không rỗng; hỗ trợ nhiều ID ngăn cách bởi ',' hoặc ';')
+static bool hasConfiguredChatIds(const String &rawList) {
+  for (size_t i = 0; i < rawList.length(); ++i) {
+    char c = rawList[i];
+    if (c >= '0' && c <= '9') return true;
+  }
+  return false;
+}
+
+static bool isChatIdAllowed(int64_t msgChatId, const String &rawList) {
+  if (msgChatId == 0 || !hasConfiguredChatIds(rawList)) return false;
+  String target = String((long long)msgChatId);
+  int start = 0;
+  const int len = (int)rawList.length();
+  while (start < len) {
+    int sep = -1;
+    for (int i = start; i < len; ++i) {
+      char c = rawList[i];
+      if (c == ',' || c == ';' || c == '\n') {
+        sep = i;
+        break;
+      }
+    }
+    String token = (sep < 0) ? rawList.substring(start) : rawList.substring(start, sep);
+    token.trim();
+    if (!token.isEmpty() && token == target) {
+      return true;
+    }
+    if (sep < 0) break;
+    start = sep + 1;
+  }
+  return false;
+}
+
+// Loại bỏ khối "reply_to_message":{...} khỏi chuỗi JSON để không đọc nhầm tin nhắn trích dẫn cũ
+static String stripReplyToMessageBlock(const String &json) {
+  int keyPos = json.indexOf("\"reply_to_message\":");
+  if (keyPos < 0) return json;
+  int braceStart = json.indexOf('{', keyPos + 19);
+  if (braceStart < 0) return json;
+
+  int depth = 0;
+  bool inStr = false;
+  int braceEnd = -1;
+  for (int i = braceStart; i < (int)json.length(); ++i) {
+    char c = json[i];
+    if (inStr) {
+      if (c == '\\' && i + 1 < (int)json.length()) {
+        ++i;
+      } else if (c == '"') {
+        inStr = false;
+      }
+    } else {
+      if (c == '"') {
+        inStr = true;
+      } else if (c == '{') {
+        ++depth;
+      } else if (c == '}') {
+        --depth;
+        if (depth == 0) {
+          braceEnd = i;
+          break;
+        }
+      }
+    }
+  }
+  if (braceEnd < 0) return json;
+
+  int cutEnd = braceEnd + 1;
+  while (cutEnd < (int)json.length() && (json[cutEnd] == ' ' || json[cutEnd] == ',')) {
+    ++cutEnd;
+  }
+  return json.substring(0, keyPos) + json.substring(cutEnd);
+}
 
 // Chuyển chữ Tiếng Việt UTF-8 không dấu gọn nhẹ để hiển thị rõ trên font LCD khi nhắn thẳng từ Telegram
 static String foldViToAscii(const String &src) {
@@ -33,7 +137,7 @@ static String foldViToAscii(const String &src) {
     {"Ơ","O"},{"Ớ","O"},{"Ờ","O"},{"Ở","O"},{"Ỡ","O"},{"Ợ","O"},
     {"ú","u"},{"ù","u"},{"ủ","u"},{"ũ","u"},{"ụ","u"},
     {"ư","u"},{"ứ","u"},{"ừ","u"},{"ử","u"},{"ữ","u"},{"ự","u"},
-    {"Ú","U"},{"Ù","U"},{"Ủ","U"},{"Ũ","U"},{"Ụ","U"},
+    {"Ú","U"},{"Ù","U"},{"Ũ","U"},{"Ủ","U"},{"Ụ","U"},
     {"Ư","U"},{"Ứ","U"},{"Ừ","U"},{"Ử","U"},{"Ữ","U"},{"Ự","U"},
     {"ý","y"},{"ỳ","y"},{"ỷ","y"},{"ỹ","y"},{"ỵ","y"},
     {"Ý","Y"},{"Ỳ","Y"},{"Ỷ","Y"},{"Ỹ","Y"},{"Ỵ","Y"}
@@ -109,32 +213,50 @@ static int64_t extractJsonInt64(const String &json, const char *key, int fromIdx
   return neg ? -val : val;
 }
 
-static bool httpsGetText(const String &path, String &outBody, size_t maxBytes = 6144) {
+static bool httpsGetText(const String &path, String &outBody, size_t maxBytes = 8192) {
+  if (!ensureHeapForTls()) {
+    return false;
+  }
   WiFiClientSecure client;
   client.setInsecure();
-  client.setTimeout(5);
+  client.setTimeout(4);
   if (!client.connect("api.telegram.org", 443)) {
     return false;
   }
   client.print(String("GET ") + path + " HTTP/1.0\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n");
 
   uint32_t t0 = millis();
+  uint32_t lastDataAt = t0;
+  uint32_t lastYieldAt = t0;
   bool headerDone = false;
   String line = "";
   int statusCode = 0;
+  size_t contentLength = 0;
 
-  while ((client.connected() || client.available()) && (millis() - t0 < 6000)) {
+  while ((client.connected() || client.available()) &&
+         (millis() - lastDataAt < 4500) &&
+         (millis() - t0 < 7500)) {
     if (!client.available()) {
-      delay(5);
+      remoteCooperativeYield();
+      lastYieldAt = millis();
       continue;
     }
+    lastDataAt = millis();
     if (!headerDone) {
       line = client.readStringUntil('\n');
       if (statusCode == 0 && line.startsWith("HTTP/")) {
         statusCode = line.substring(9, 12).toInt();
+      } else if (line.startsWith("Content-Length:") || line.startsWith("content-length:")) {
+        String clStr = line.substring(15);
+        clStr.trim();
+        long clVal = clStr.toInt();
+        if (clVal > 0) contentLength = (size_t)clVal;
       }
       if (line == "\r" || line.length() == 0) {
         headerDone = true;
+        if (contentLength > 0 && contentLength <= maxBytes) {
+          outBody.reserve(contentLength + 16);
+        }
       }
     } else {
       char buf[256];
@@ -145,32 +267,61 @@ static bool httpsGetText(const String &path, String &outBody, size_t maxBytes = 
         if (outBody.length() >= maxBytes) break;
       }
     }
+    if (millis() - lastYieldAt >= 15) {
+      remoteCooperativeYield();
+      lastYieldAt = millis();
+    }
   }
   client.stop();
-  return statusCode == 200;
+  if (statusCode != 200) return false;
+  if (contentLength > 0 && contentLength <= maxBytes && outBody.length() < contentLength) {
+    return false; // Đứt mạng giữa chừng khi đọc JSON
+  }
+  return true;
 }
 
-static bool httpsDownloadToTemp(const String &path, size_t &outWritten, uint8_t first4[4], uint8_t last2[2]) {
+static RemoteDlStatus httpsDownloadToTemp(
+    const String &path,
+    size_t hintedSize,
+    size_t &outWritten,
+    uint8_t first4[4],
+    uint8_t last2[2]) {
   outWritten = 0;
+  if (!ensureHeapForTls()) {
+    return REMOTE_DL_NET_ERR;
+  }
+
   WiFiClientSecure client;
   client.setInsecure();
-  client.setTimeout(8);
+  client.setTimeout(5);
   if (!client.connect("api.telegram.org", 443)) {
-    return false;
+    return REMOTE_DL_NET_ERR;
   }
   client.print(String("GET ") + path + " HTTP/1.0\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n");
 
   int statusCode = 0;
   bool headerDone = false;
+  size_t contentLength = 0;
   uint32_t t0 = millis();
-  while ((client.connected() || client.available()) && !headerDone && (millis() - t0 < 6000)) {
+  uint32_t lastDataAt = t0;
+
+  while ((client.connected() || client.available()) &&
+         !headerDone &&
+         (millis() - lastDataAt < 5000) &&
+         (millis() - t0 < 7500)) {
     if (!client.available()) {
-      delay(5);
+      remoteCooperativeYield();
       continue;
     }
+    lastDataAt = millis();
     String line = client.readStringUntil('\n');
     if (statusCode == 0 && line.startsWith("HTTP/")) {
       statusCode = line.substring(9, 12).toInt();
+    } else if (line.startsWith("Content-Length:") || line.startsWith("content-length:")) {
+      String clStr = line.substring(15);
+      clStr.trim();
+      long clVal = clStr.toInt();
+      if (clVal > 0) contentLength = (size_t)clVal;
     }
     if (line == "\r" || line.length() == 0) {
       headerDone = true;
@@ -178,23 +329,38 @@ static bool httpsDownloadToTemp(const String &path, size_t &outWritten, uint8_t 
   }
   if (statusCode != 200) {
     client.stop();
-    return false;
+    return REMOTE_DL_NET_ERR;
+  }
+  if (contentLength > MAX_UPLOAD_SIZE) {
+    client.stop();
+    return REMOTE_DL_TOO_LARGE;
   }
 
   LittleFS.remove("/upload.tmp");
+  size_t expectedBytes = (contentLength > 0) ? contentLength : (hintedSize > 0 ? hintedSize : 65536);
+  if (!ensureFreeSpaceFifo(expectedBytes + FS_SAFETY_MARGIN)) {
+    client.stop();
+    return REMOTE_DL_FS_FULL;
+  }
+
   File f = LittleFS.open("/upload.tmp", "w");
   if (!f) {
     client.stop();
-    return false;
+    return REMOTE_DL_FS_FULL;
   }
 
   uint8_t buf[1024];
-  while ((client.connected() || client.available()) && (millis() - t0 < 14000)) {
+  uint32_t lastYieldAt = millis();
+  while ((client.connected() || client.available()) &&
+         (millis() - lastDataAt < 5500) &&
+         (millis() - t0 < 18000)) {
     int avail = client.available();
     if (avail <= 0) {
-      delay(5);
+      remoteCooperativeYield();
+      lastYieldAt = millis();
       continue;
     }
+    lastDataAt = millis();
     int toRead = avail > (int)sizeof(buf) ? (int)sizeof(buf) : avail;
     int n = client.read(buf, toRead);
     if (n <= 0) continue;
@@ -203,8 +369,17 @@ static bool httpsDownloadToTemp(const String &path, size_t &outWritten, uint8_t 
       f.close();
       LittleFS.remove("/upload.tmp");
       client.stop();
-      return false;
+      return REMOTE_DL_TOO_LARGE;
     }
+    if (getFreeStorageBytes() < (size_t)n + 8192) {
+      if (!ensureFreeSpaceFifo((size_t)n + FS_SAFETY_MARGIN)) {
+        f.close();
+        LittleFS.remove("/upload.tmp");
+        client.stop();
+        return REMOTE_DL_FS_FULL;
+      }
+    }
+
     for (int i = 0; i < n && (outWritten + (size_t)i) < 4; ++i) {
       first4[outWritten + i] = buf[i];
     }
@@ -219,17 +394,33 @@ static bool httpsDownloadToTemp(const String &path, size_t &outWritten, uint8_t 
       f.close();
       LittleFS.remove("/upload.tmp");
       client.stop();
-      return false;
+      return REMOTE_DL_FS_FULL;
     }
     outWritten += (size_t)n;
+
+    if (contentLength > 0 && outWritten >= contentLength) {
+      break;
+    }
+    if (millis() - lastYieldAt >= 15) {
+      remoteCooperativeYield();
+      lastYieldAt = millis();
+    }
   }
 
   f.close();
   client.stop();
-  return outWritten >= 64;
+
+  // Nếu chưa tải đủ Content-Length thì là rớt mạng giữa chừng -> giữ nguyên offset để tự tải lại
+  if ((contentLength > 0 && outWritten != contentLength) || outWritten < 64) {
+    LittleFS.remove("/upload.tmp");
+    return REMOTE_DL_NET_ERR;
+  }
+  return REMOTE_DL_OK;
 }
 
-static String pickBestTelegramPhotoId(const String &json) {
+static String pickBestTelegramPhotoId(const String &json, size_t &outFileSize, bool &sawOversizePhoto) {
+  outFileSize = 0;
+  sawOversizePhoto = false;
   int pArr = json.indexOf("\"photo\":[");
   if (pArr < 0) return "";
   int endArr = json.indexOf("]", pArr);
@@ -237,75 +428,114 @@ static String pickBestTelegramPhotoId(const String &json) {
 
   String bestId = "";
   int bestW = 0;
+  size_t bestSize = 0;
   int cur = pArr;
   while (cur < endArr) {
     int fPos = json.indexOf("\"file_id\":\"", cur);
     if (fPos < 0 || fPos >= endArr) break;
     String fid = extractJsonString(json, "file_id", fPos - 2);
     int w = (int)extractJsonInt64(json, "width", fPos);
-    int fsize = (int)extractJsonInt64(json, "file_size", fPos);
-    if (fsize <= MAX_UPLOAD_SIZE && !fid.isEmpty()) {
-      // Ưu tiên ảnh cỡ <= 320px của Telegram để sắc nét vừa khít màn 240x240 mà tải cực nhanh
-      if (bestId.isEmpty() || (w <= 320 && w >= bestW)) {
-        bestId = fid;
-        bestW = w;
+    int64_t fsize = extractJsonInt64(json, "file_size", fPos);
+    if (!fid.isEmpty()) {
+      if (fsize > 0 && fsize <= MAX_UPLOAD_SIZE) {
+        // Ưu tiên ảnh cỡ <= 320px của Telegram để sắc nét vừa khít màn 240x240 mà tải cực nhanh
+        if (bestId.isEmpty() || (w <= 320 && w >= bestW)) {
+          bestId = fid;
+          bestW = w;
+          bestSize = (size_t)fsize;
+        }
+      } else if (fsize > MAX_UPLOAD_SIZE) {
+        sawOversizePhoto = true;
       }
     }
     cur = fPos + 12;
   }
+  outFileSize = bestSize;
   return bestId;
 }
 
+static void commitTelegramOffset(int64_t updId) {
+  if (updId > 0) {
+    tgUpdateOffset = updId + 1;
+    prefs.putLong64("tg_offset", tgUpdateOffset);
+  }
+}
+
 bool checkTelegramUpdatesNow() {
+  if (isRemoteBusy) return false;
   if (tgBotToken.length() < 15 || WiFi.status() != WL_CONNECTED || apRunning) {
     return false;
   }
-  if (LittleFS.totalBytes() - LittleFS.usedBytes() < 40000) {
-    remoteLastStatus = "Bo nho Flash day";
+  if (!hasConfiguredChatIds(tgChatId)) {
+    remoteLastStatus = "Chua nhap Chat ID duoc phep gui!";
     return false;
   }
+  if (!ensureHeapForTls()) {
+    remoteLastStatus = "RAM thap, tam hoan dong bo";
+    return false;
+  }
+
+  isRemoteBusy = true;
 
   String url = "/bot" + tgBotToken + "/getUpdates?limit=1&timeout=0";
   if (tgUpdateOffset > 0) {
     url += "&offset=" + String((long long)tgUpdateOffset);
   }
 
-  String body = "";
-  if (!httpsGetText(url, body, 6144)) {
+  String rawBody = "";
+  if (!httpsGetText(url, rawBody, 8192)) {
     remoteLastStatus = "Loi ket noi Telegram";
+    isRemoteBusy = false;
     return false;
   }
 
-  int updIdx = body.indexOf("\"update_id\":");
+  int updIdx = rawBody.indexOf("\"update_id\":");
   if (updIdx < 0) {
     remoteLastStatus = "Da dong bo (Khong co tin moi)";
+    isRemoteBusy = false;
     return true;
   }
 
-  int64_t updId = extractJsonInt64(body, "update_id", updIdx - 2);
-  if (updId > 0) {
-    tgUpdateOffset = updId + 1;
-    prefs.putLong64("tg_offset", tgUpdateOffset);
-  }
+  int64_t updId = extractJsonInt64(rawBody, "update_id", updIdx - 2);
+  String body = stripReplyToMessageBlock(rawBody);
 
   int chatIdx = body.indexOf("\"chat\":{");
   int64_t msgChatId = (chatIdx >= 0) ? extractJsonInt64(body, "id", chatIdx) : 0;
-  if (!tgChatId.isEmpty() && String((long long)msgChatId) != tgChatId) {
-    remoteLastStatus = "Bo qua tin tu Chat ID la";
+  if (!isChatIdAllowed(msgChatId, tgChatId)) {
+    commitTelegramOffset(updId);
+    remoteLastStatus = "Chan tin tu Chat ID la";
+    isRemoteBusy = false;
     return true;
   }
 
   // 1. Kiểm tra file đính kèm (.jpg / .pfa gửi chuẩn từ App) hoặc ảnh nén từ chat Telegram
   String fileId = "";
+  size_t expectedFileSize = 0;
+  bool rejectedOversize = false;
+
   int docIdx = body.indexOf("\"document\":{");
   if (docIdx >= 0) {
     int64_t docSize = extractJsonInt64(body, "file_size", docIdx);
-    if (docSize <= MAX_UPLOAD_SIZE) {
+    if (docSize > 0 && docSize <= MAX_UPLOAD_SIZE) {
       fileId = extractJsonString(body, "file_id", docIdx);
+      expectedFileSize = (size_t)docSize;
+    } else if (docSize > MAX_UPLOAD_SIZE) {
+      rejectedOversize = true;
     }
   }
   if (fileId.isEmpty()) {
-    fileId = pickBestTelegramPhotoId(body);
+    bool oversizePhoto = false;
+    fileId = pickBestTelegramPhotoId(body, expectedFileSize, oversizePhoto);
+    if (oversizePhoto && fileId.isEmpty()) {
+      rejectedOversize = true;
+    }
+  }
+
+  if (fileId.isEmpty() && rejectedOversize) {
+    commitTelegramOffset(updId);
+    remoteLastStatus = "Bo qua file tu xa > 300KB";
+    isRemoteBusy = false;
+    return false;
   }
 
   String rawCaption = extractJsonString(body, "caption");
@@ -315,20 +545,44 @@ bool checkTelegramUpdatesNow() {
   if (!fileId.isEmpty()) {
     String infoBody = "";
     if (!httpsGetText("/bot" + tgBotToken + "/getFile?file_id=" + fileId, infoBody, 2048)) {
-      remoteLastStatus = "Loi lay duong dan file";
+      // Lỗi mạng tạm thời -> KHÔNG tăng offset để lần sau tự tải lại ảnh này
+      remoteLastStatus = "Loi mang khi lay duong dan file (se thu lai)";
+      isRemoteBusy = false;
       return false;
     }
     String filePath = extractJsonString(infoBody, "file_path");
     if (filePath.isEmpty()) {
+      commitTelegramOffset(updId);
       remoteLastStatus = "Khong tim thay file_path";
+      isRemoteBusy = false;
       return false;
     }
 
     size_t written = 0;
     uint8_t first4[4] = {0, 0, 0, 0};
     uint8_t last2[2] = {0, 0};
-    if (!httpsDownloadToTemp("/file/bot" + tgBotToken + "/" + filePath, written, first4, last2)) {
-      remoteLastStatus = "Tai file tu xa that bai";
+    RemoteDlStatus dlStatus = httpsDownloadToTemp(
+        "/file/bot" + tgBotToken + "/" + filePath,
+        expectedFileSize,
+        written,
+        first4,
+        last2);
+
+    if (dlStatus == REMOTE_DL_NET_ERR) {
+      // Đứt mạng giữa chừng -> giữ nguyên offset để tự tải lại không mất ảnh
+      remoteLastStatus = "Tai anh tu xa bi ngat mang (se thu lai)";
+      isRemoteBusy = false;
+      return false;
+    }
+    if (dlStatus == REMOTE_DL_TOO_LARGE) {
+      commitTelegramOffset(updId);
+      remoteLastStatus = "Bo qua file tu xa > 300KB";
+      isRemoteBusy = false;
+      return false;
+    }
+    if (dlStatus == REMOTE_DL_FS_FULL) {
+      remoteLastStatus = "Bo nho Flash khong du dung luong";
+      isRemoteBusy = false;
       return false;
     }
 
@@ -348,9 +602,18 @@ bool checkTelegramUpdatesNow() {
         triggerDisplayNow = true;
         lastSlideshowAt = millis();
         prefs.putString("active", activeFile);
+        if (slideshowEnabled && listPhotos().size() >= 2) {
+          prefs.putBool("slide", true);
+        }
+        commitTelegramOffset(updId);
         remoteLastStatus = "Da nhan anh dong: " + dest.substring(1);
+        isRemoteBusy = false;
         return true;
       }
+      LittleFS.remove("/upload.tmp");
+      remoteLastStatus = "Loi luu file anh dong";
+      isRemoteBusy = false;
+      return false;
     } else if (isJpg) {
       String dest = nextMediaFilename(".jpg");
       if (!dest.isEmpty() && LittleFS.rename("/upload.tmp", dest)) {
@@ -363,12 +626,21 @@ bool checkTelegramUpdatesNow() {
         triggerDisplayNow = true;
         lastSlideshowAt = millis();
         prefs.putString("active", activeFile);
+        commitTelegramOffset(updId);
         remoteLastStatus = "Da nhan anh moi: " + dest.substring(1);
+        isRemoteBusy = false;
         return true;
       }
+      LittleFS.remove("/upload.tmp");
+      remoteLastStatus = "Loi luu anh moi";
+      isRemoteBusy = false;
+      return false;
     }
+
     LittleFS.remove("/upload.tmp");
+    commitTelegramOffset(updId);
     remoteLastStatus = "Dinh dang file tu xa khong hop le";
+    isRemoteBusy = false;
     return false;
   }
 
@@ -377,19 +649,27 @@ bool checkTelegramUpdatesNow() {
   if (!rawText.isEmpty() && !rawText.startsWith("/")) {
     String cleanMsg = foldViToAscii(rawText);
     if (!cleanMsg.isEmpty() && !activeFile.isEmpty()) {
+      if (getFreeStorageBytes() < 8192) {
+        ensureFreeSpaceFifo(FS_SAFETY_MARGIN);
+      }
       File nf = LittleFS.open(notePathForMedia(activeFile), "w");
       if (nf) { nf.print(cleanMsg); nf.close(); }
       pendingDisplayFile = activeFile;
       triggerDisplayNow = true;
+      commitTelegramOffset(updId);
       remoteLastStatus = "Da nhan loi nhan: " + cleanMsg;
+      isRemoteBusy = false;
       return true;
     }
   }
 
+  commitTelegramOffset(updId);
+  isRemoteBusy = false;
   return true;
 }
 
 void tickRemoteSync() {
+  if (isRemoteBusy) return;
   if (!staConnected || apRunning || WiFi.status() != WL_CONNECTED) return;
   if (bootMenuState != MENU_NONE || qrMode != QR_NONE) return;
 
@@ -400,7 +680,7 @@ void tickRemoteSync() {
     return;
   }
 
-  if (!remoteEnabled || tgBotToken.length() < 15) return;
+  if (!remoteEnabled || tgBotToken.length() < 15 || !hasConfiguredChatIds(tgChatId)) return;
 
   uint32_t intervalMs = isAnimationPlaying() ? 30000UL : 20000UL;
   if (millis() - lastRemotePollAt >= intervalMs) {

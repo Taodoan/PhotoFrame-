@@ -10,4 +10,6 @@ String nextPhotoFilename();
 String nextMediaFilename(const char *ext);
 String notePathForMedia(const String &mediaPath);
 void removeMediaAndNote(const String &mediaPath);
+size_t getFreeStorageBytes();
+bool ensureFreeSpaceFifo(size_t requiredBytes);
 String jsonEscape(const String &s);

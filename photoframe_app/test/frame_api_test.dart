@@ -138,6 +138,63 @@ void main() {
       expect(detected.chatId, '987654321');
       expect(detected.title, 'Minh');
     });
+
+    test('falls back to long-polling when immediate queue was cleared by Frame auto-poll', () async {
+      SharedPreferences.setMockInitialValues({});
+      int callCount = 0;
+      bool notifiedWaiting = false;
+      final client = MockClient((req) async {
+        callCount++;
+        if (callCount == 1) {
+          expect(req.url.queryParameters['timeout'], '0');
+          return http.Response(jsonEncode({'ok': true, 'result': []}), 200);
+        }
+        expect(req.url.queryParameters['timeout'], '5');
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'result': [
+              {
+                'update_id': 1002,
+                'message': {
+                  'chat': {'id': 555666777, 'first_name': 'Family'},
+                  'text': 'hi',
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final tg = TelegramRelayService(client: client);
+      final detected = await tg.detectLatestChatId(
+        '123456789:AAH_mock_valid_token_string',
+        longPollSec: 5,
+        onWaitingForMessage: () => notifiedWaiting = true,
+      );
+      expect(callCount, 2);
+      expect(notifiedWaiting, isTrue);
+      expect(detected.chatId, '555666777');
+    });
+
+    test('extracts primaryChatId cleanly when multiple comma-separated Chat IDs are configured', () async {
+      SharedPreferences.setMockInitialValues({});
+      String? sentChatId;
+      final client = MockClient((req) async {
+        sentChatId = req.bodyFields['chat_id'];
+        return http.Response('{"ok":true}', 200);
+      });
+
+      final tg = TelegramRelayService(client: client);
+      await tg.saveLocalCredentials(
+        token: '123456789:AAH_mock_valid_token_string',
+        targetChatId: '111222333, 444555666',
+      );
+      expect(tg.primaryChatId, '111222333');
+      await tg.sendTextNoteRemotely('Hello');
+      expect(sentChatId, '111222333');
+    });
   });
 
   group('WifiConnector.parseWifiQr', () {

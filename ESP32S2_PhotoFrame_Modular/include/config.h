@@ -26,7 +26,10 @@
 #define DNS_PORT        53
 
 // ---------------- LƯU TRỮ & HỆ THỐNG ----------------
-#define PHOTO_PREFIX    "/photo_"
-#define MAX_UPLOAD_SIZE (300 * 1024)
-#define FORMAT_FS_ON_FAIL 1
-#define QR_TIMEOUT_MS   90000
+#define PHOTO_PREFIX       "/photo_"
+#define MAX_UPLOAD_SIZE    (300 * 1024)
+#define FS_SAFETY_MARGIN   (24 * 1024)
+#define FORMAT_FS_ON_FAIL  1
+#define QR_TIMEOUT_MS      90000
+#define MAX_PIN_ATTEMPTS   5
+#define MAX_PAIRED_DEVICES 10

@@ -202,4 +202,232 @@ class AppStrings {
   String get quickNoteHint =>
       isVi ? 'Gửi nhanh lời nhắn chữ lên màn hình khung...' : 'Send a quick text note to Frame screen...';
   String get sendNoteBtn => isVi ? 'Gửi lời nhắn' : 'Send Note';
+  String get chatIdHint => isVi
+      ? 'VD: 123456789 (nhiều ID cách dấu phẩy)'
+      : 'e.g. 123456789 (comma-separated for family)';
+
+  // QR Scanner Screen
+  String get qrScannerTitle =>
+      isVi ? 'Quét mã QR trên Khung ảnh' : 'Scan QR on PhotoFrame';
+  String get qrScannerHint => isVi
+      ? 'Giữ nút BOOT 3 giây trên khung ảnh để mở mã QR, sau đó đưa camera vào quét kết nối'
+      : 'Hold BOOT for 3s on the Frame to show QR code, then point your camera to pair';
+
+  // Host Dialog
+  String get hostDialogTitle =>
+      isVi ? 'Địa chỉ IP / mDNS Khung ảnh' : 'Frame IP / mDNS Address';
+  String get hostDialogHint =>
+      isVi ? '192.168.4.1 hoặc photoframe.local' : '192.168.4.1 or photoframe.local';
+  String get connectBtn => isVi ? 'Kết nối' : 'Connect';
+
+  // Common Errors & Network Messages
+  String get unauthorizedDefaultMsg => isVi
+      ? 'Khung ảnh đã khóa bảo mật. Hãy giữ nút BOOT 3 giây trên khung để mở QR rồi quét kết nối!'
+      : 'Frame is security-locked. Hold BOOT for 3s on Frame to open QR and scan to pair!';
+  String frameTimeout(String host) => isVi
+      ? 'Quá thời gian phản hồi từ khung ảnh ($host). Kiểm tra nguồn điện hoặc Wi-Fi.'
+      : 'Timed out waiting for Frame ($host). Please check power or Wi-Fi.';
+  String frameDisconnectedDetail(String host) => isVi
+      ? 'Mất kết nối tới khung ảnh ($host). Vui lòng kiểm tra nguồn điện hoặc mạng Wi-Fi.'
+      : 'Lost connection to Frame ($host). Please check power or Wi-Fi network.';
+  String get invalidResponseFormat => isVi
+      ? 'Dữ liệu phản hồi từ khung ảnh không hợp lệ.'
+      : 'Invalid response data from Frame.';
+  String genericError(Object e) => isVi ? 'Lỗi: $e' : 'Error: $e';
+  String cannotConnectFrame(Object e) => isVi
+      ? 'Không thể kết nối khung ảnh: $e'
+      : 'Cannot connect to Frame: $e';
+  String httpError(int code) => isVi ? 'Lỗi HTTP $code' : 'HTTP error $code';
+  String thumbLoadError(int code) => isVi
+      ? 'Lỗi tải ảnh thu nhỏ (HTTP $code)'
+      : 'Thumbnail load failed (HTTP $code)';
+
+  // Pairing & Wi-Fi Flows
+  String connectingPhoneWifi(String ssid) => isVi
+      ? 'Đang kết nối điện thoại vào Wi-Fi $ssid...'
+      : 'Connecting phone to Wi-Fi $ssid...';
+  String get pairErrorPrefix => isVi ? 'Lỗi ghép đôi' : 'Pairing error';
+  String get pairFailedPrefix => isVi ? 'Ghép đôi thất bại' : 'Pairing failed';
+  String get pairFailedGeneric => isVi
+      ? 'Không thể ghép đôi với khung ảnh'
+      : 'Could not pair with Frame';
+  String pairFailedHttp(int code) => isVi
+      ? 'Ghép đôi thất bại (HTTP $code)'
+      : 'Pairing failed (HTTP $code)';
+  String get apPairDialogTitle => isVi
+      ? 'Kết nối Wi-Fi & Ghép đôi Khung'
+      : 'Join Wi-Fi & Pair Frame';
+  String apPairDialogBody(String reason, String ap, String pw) => isVi
+      ? '$reason\n\nHãy kiểm tra kết nối Wi-Fi trên điện thoại tới:\nSSID: $ap\nMật khẩu: $pw\n\nSau khi đã nối Wi-Fi, bấm nút bên dưới để hoàn tất ghép đôi ngay (không cần quét lại):'
+      : '$reason\n\nPlease connect your phone Wi-Fi to:\nSSID: $ap\nPassword: $pw\n\nOnce connected, tap below to complete pairing immediately (no rescan needed):';
+  String get autoReconnectBtn => isVi ? 'Tự nối lại' : 'Auto-join';
+  String get pairNowBtn => isVi ? 'Ghép đôi ngay' : 'Pair now';
+  String pairedWifiSuccess(String ap) => isVi
+      ? 'Đã nối Wi-Fi $ap & ghép đôi khung ảnh thành công!'
+      : 'Joined $ap & paired with Frame!';
+  String get pairSuccessToast => isVi
+      ? 'Ghép đôi khung ảnh thành công!'
+      : 'Paired with Frame successfully!';
+  String connectingFrameIp(String ip) => isVi
+      ? 'Đang kết nối tới khung ảnh ($ip)...'
+      : 'Connecting to Frame ($ip)...';
+  String get pairedLanSuccess => isVi
+      ? 'Kết nối & ghép đôi khung ảnh thành công!'
+      : 'Connected & paired with Frame!';
+  String get unreachableFrameTitle => isVi
+      ? 'Không gọi được tới Khung ảnh'
+      : 'Cannot Reach PhotoFrame';
+  String unreachableFrameBody(Object err, String ip) => isVi
+      ? '$err\n\nKhung ảnh đang ở mạng Wi-Fi LAN ($ip). Hãy đảm bảo điện thoại đang nối cùng mạng Wi-Fi nhà với khung ảnh rồi quét lại.'
+      : '$err\n\nFrame is on LAN Wi-Fi ($ip). Make sure your phone is connected to the same home Wi-Fi network, then scan again.';
+  String frameInApModeReason(String ap) => isVi
+      ? 'Khung ảnh đang phát Wi-Fi trực tiếp ($ap).'
+      : 'Frame is broadcasting direct Wi-Fi AP ($ap).';
+  String joinedWifiToast(String ssid) =>
+      isVi ? 'Đã nối vào $ssid!' : 'Connected to $ssid!';
+  String joinWifiManualHint(String ssid, String pw) => isVi
+      ? 'Hãy nối Wi-Fi $ssid (MK: $pw)'
+      : 'Please join Wi-Fi $ssid (Pass: $pw)';
+  String hostChangedTo(String host) => isVi
+      ? 'Đã đổi địa chỉ khung → $host'
+      : 'Frame address changed → $host';
+  String invalidQrPayload(String raw) =>
+      isVi ? 'Mã QR không hợp lệ: $raw' : 'Invalid QR code: $raw';
+  String get enterSixDigitPin => isVi
+      ? 'Vui lòng nhập đủ mã PIN 6 chữ số!'
+      : 'Please enter all 6 PIN digits!';
+  String get pinPairSuccess => isVi
+      ? 'Ghép đôi PIN thành công! Đã mở khóa.'
+      : 'PIN paired successfully! Unlocked.';
+  String get uploadFailedPrefix => isVi ? 'Gửi thất bại' : 'Upload failed';
+
+  // Telegram Remote Flow
+  String get configureTelegramFirst => isVi
+      ? 'Hãy cài đặt Telegram Bot Token & Chat ID trong tab Thiết bị trước!'
+      : 'Please configure Telegram Bot Token & Chat ID in the Device tab first!';
+  String get enterChatIdRequired => isVi
+      ? 'Bắt buộc nhập ít nhất 1 Chat ID được phép gửi để bật tự động nhận!'
+      : 'At least 1 authorized Chat ID is required to enable auto-receive!';
+  String chatIdFoundToast(String id, String title) => isVi
+      ? 'Đã tìm thấy Chat ID: $id ($title)'
+      : 'Found Chat ID: $id ($title)';
+  String get detectingChatWaitToast => isVi
+      ? '⏳ Đang chờ tin nhắn mới... Hãy mở Telegram nhắn "hi" vào Bot ngay!'
+      : '⏳ Waiting for new message... Open Telegram and send "hi" to your Bot now!';
+  String get savedRemoteLocalOnly => isVi
+      ? 'Đã lưu cấu hình gửi từ xa trên điện thoại! (Nối chung mạng với Khung 1 lần để đồng bộ sang mạch)'
+      : 'Saved remote config on phone! (Connect to Frame LAN once to sync to hardware)';
+  String get syncRemoteErrorPrefix =>
+      isVi ? 'Lỗi đồng bộ lên Khung' : 'Sync to Frame failed';
+  String get syncedRemoteToFrameToast => isVi
+      ? 'Đã đồng bộ cấu hình nhận từ xa lên Khung ảnh!'
+      : 'Synced remote relay settings to Frame!';
+  String get sentQuickNoteToast => isVi
+      ? '☁️ Đã gửi lời nhắn từ xa tới Khung ảnh!'
+      : '☁️ Sent remote note to PhotoFrame!';
+  String get invalidBotTokenMsg => isVi
+      ? 'Vui lòng nhập Bot Token hợp lệ từ @BotFather!'
+      : 'Please enter a valid Bot Token from @BotFather!';
+  String telegramRejectedToken(int code) => isVi
+      ? 'Telegram từ chối Token (HTTP $code). Kiểm tra lại Bot Token!'
+      : 'Telegram rejected Token (HTTP $code). Please check your Bot Token!';
+  String get noTelegramMsgConflictHint => isVi
+      ? 'Chưa thấy tin nhắn mới (hoặc Khung ảnh đang bật tự nhận đã đọc tin cũ). Hãy mở Telegram nhắn "hi" vào Bot rồi bấm lại ngay!'
+      : 'No recent message found (Frame auto-sync may have already consumed old messages). Send "hi" to your Bot in Telegram and tap again right away!';
+  String telegramConnError(Object e) => isVi
+      ? 'Lỗi kết nối tới Telegram: $e'
+      : 'Telegram connection error: $e';
+  String get telegramNotConfiguredMsg => isVi
+      ? 'Chưa cấu hình Telegram Bot Token & Chat ID trong tab Thiết bị!'
+      : 'Telegram Bot Token & Chat ID not configured in Device tab!';
+  String remoteSendFailedHttp(int code, String body) => isVi
+      ? 'Gửi từ xa thất bại (HTTP $code): $body'
+      : 'Remote send failed (HTTP $code): $body';
+  String remoteSendNetworkError(Object e) => isVi
+      ? 'Lỗi mạng khi gửi từ xa: $e'
+      : 'Network error while sending remotely: $e';
+  String noteSendFailedHttp(int code) => isVi
+      ? 'Gửi lời nhắn thất bại (HTTP $code)'
+      : 'Failed to send note (HTTP $code)';
+  String noteSendNetworkError(Object e) => isVi
+      ? 'Lỗi mạng khi gửi lời nhắn: $e'
+      : 'Network error while sending note: $e';
+
+  // Gallery, Brightness, Slideshow & Device Controls
+  String get deletePhotoErrorPrefix =>
+      isVi ? 'Lỗi xóa ảnh' : 'Delete photo failed';
+  String get selectPhotoErrorPrefix =>
+      isVi ? 'Lỗi chọn ảnh' : 'Select photo failed';
+  String get showOnFrameBtn =>
+      isVi ? 'Hiển thị lên khung' : 'Show on Frame';
+  String get saveBrightnessErrorPrefix =>
+      isVi ? 'Lỗi lưu độ sáng' : 'Save brightness failed';
+  String get slideshowErrorPrefix =>
+      isVi ? 'Lỗi trình chiếu' : 'Slideshow error';
+  String get slideIntervalErrorPrefix =>
+      isVi ? 'Lỗi đổi chu kỳ chiếu' : 'Change interval failed';
+  String get shuffleErrorPrefix =>
+      isVi ? 'Lỗi đổi phát ngẫu nhiên' : 'Toggle shuffle failed';
+  String get remoteCheckErrorPrefix =>
+      isVi ? 'Lỗi kiểm tra từ xa' : 'Remote check failed';
+  String get openQrErrorPrefix => isVi ? 'Lỗi mở QR' : 'Open QR failed';
+  String get closeQrErrorPrefix => isVi ? 'Lỗi tắt QR' : 'Close QR failed';
+  String get scanWifiErrorPrefix =>
+      isVi ? 'Lỗi quét Wi-Fi' : 'Wi-Fi scan failed';
+  String get enterWifiSsidToast => isVi
+      ? 'Vui lòng nhập tên Wi-Fi (SSID)!'
+      : 'Please enter Wi-Fi SSID!';
+  String get saveWifiErrorPrefix =>
+      isVi ? 'Lỗi lưu Wi-Fi' : 'Save Wi-Fi failed';
+  String get connectingHomeWifiToast => isVi
+      ? 'Đang nối Wi-Fi nhà... Chờ ~9 giây'
+      : 'Connecting to home Wi-Fi... Wait ~9s';
+  String get clearWifiErrorPrefix =>
+      isVi ? 'Lỗi xóa Wi-Fi' : 'Clear Wi-Fi failed';
+  String get clearedHomeWifiToast => isVi
+      ? 'Đã xóa Wi-Fi nhà. Khung chuyển sang chế độ AP.'
+      : 'Cleared home Wi-Fi. Frame switched to AP mode.';
+
+  String frameRemoteStatusLine(String raw) {
+    if (isVi) return 'Trạng thái Khung: $raw';
+    String mapped = raw;
+    if (raw == 'Chua kiem tra') {
+      mapped = 'Not checked yet';
+    } else if (raw.startsWith('Da dong bo')) {
+      mapped = 'Synced (No new messages)';
+    } else if (raw.startsWith('Loi ket noi Telegram')) {
+      mapped = 'Telegram connection error';
+    } else if (raw.startsWith('Chan tin tu Chat ID la') ||
+        raw.startsWith('Bo qua tin tu Chat ID la')) {
+      mapped = 'Blocked message from unknown Chat ID';
+    } else if (raw.startsWith('Chua nhap Chat ID')) {
+      mapped = 'Authorized Chat ID required!';
+    } else if (raw.startsWith('Da nhan anh dong: ')) {
+      mapped = 'Received GIF: ${raw.substring(18)}';
+    } else if (raw.startsWith('Da nhan anh moi: ')) {
+      mapped = 'Received photo: ${raw.substring(17)}';
+    } else if (raw.startsWith('Da nhan loi nhan: ')) {
+      mapped = 'Received note: ${raw.substring(18)}';
+    } else if (raw.startsWith('Da xoa cau hinh')) {
+      mapped = 'Cleared remote config';
+    } else if (raw.startsWith('Bo nho Flash')) {
+      mapped = 'Flash storage full';
+    }
+    return 'Frame Status: $mapped';
+  }
+
+  // Editor Toasts
+  String readPhotoError(Object e) =>
+      isVi ? 'Lỗi đọc ảnh: $e' : 'Failed to read photo: $e';
+  String pickAnimError(Object e) =>
+      isVi ? 'Lỗi chọn ảnh động: $e' : 'Failed to pick animation: $e';
+  String get pickAtLeastTwoPhotos => isVi
+      ? 'Hãy chọn ít nhất 2 bức ảnh để tạo ảnh động!'
+      : 'Please select at least 2 photos to create an animation!';
+  String pickMultiPhotoError(Object e) =>
+      isVi ? 'Lỗi chọn nhiều ảnh: $e' : 'Failed to pick photos: $e';
+  String exportPhotoError(Object e) =>
+      isVi ? 'Lỗi xuất ảnh: $e' : 'Failed to export image: $e';
+  String renderGifNoteError(Object e) =>
+      isVi ? 'Lỗi ghép chữ lên GIF: $e' : 'Failed to render caption on GIF: $e';
 }

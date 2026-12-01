@@ -569,7 +569,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
       old?.dispose();
     } catch (e) {
       if (mounted) setState(() => _loadingImage = false);
-      widget.onToast('Lỗi đọc ảnh: $e', error: true);
+      widget.onToast(widget.s.readPhotoError(e), error: true);
     }
   }
 
@@ -584,7 +584,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
       });
       await _rebuildMiniGif();
     } catch (e) {
-      widget.onToast('Lỗi chọn ảnh động: $e', error: true);
+      widget.onToast(widget.s.pickAnimError(e), error: true);
     }
   }
 
@@ -594,7 +594,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
       if (files.length < 2) {
         if (files.isNotEmpty) {
           widget.onToast(
-            'Hãy chọn ít nhất 2 bức ảnh để tạo ảnh động!',
+            widget.s.pickAtLeastTwoPhotos,
             error: true,
           );
         }
@@ -610,7 +610,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
       });
       await _rebuildMiniGif();
     } catch (e) {
-      widget.onToast('Lỗi chọn nhiều ảnh: $e', error: true);
+      widget.onToast(widget.s.pickMultiPhotoError(e), error: true);
     }
   }
 
@@ -1245,7 +1245,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
     try {
       bytes = await _renderFinal240Jpeg();
     } catch (e) {
-      widget.onToast('Lỗi xuất ảnh: $e', error: true);
+      widget.onToast(widget.s.exportPhotoError(e), error: true);
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -1314,7 +1314,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
     try {
       bytes = await _renderFinal240Jpeg();
     } catch (e) {
-      widget.onToast('Lỗi xuất ảnh: $e', error: true);
+      widget.onToast(widget.s.exportPhotoError(e), error: true);
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -1357,7 +1357,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
         }
       } catch (e) {
         if (mounted) setState(() => _exporting = false);
-        widget.onToast('Lỗi ghép chữ lên GIF: $e', error: true);
+        widget.onToast(widget.s.renderGifNoteError(e), error: true);
         return;
       } finally {
         if (mounted) setState(() => _exporting = false);

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/app_strings.dart';
 
 class FrameUnauthorizedException implements Exception {
   final String message;
@@ -124,6 +125,7 @@ class FrameApiService {
   static const _prefKeyHost = 'pf_frame_host';
 
   final http.Client _client;
+  AppStrings s;
 
   String host = 'photoframe.local';
   String deviceKey = '';
@@ -132,7 +134,8 @@ class FrameApiService {
   final Map<String, Uint8List> _thumbCache = {};
   Future<void> _serialQueue = Future.value();
 
-  FrameApiService({http.Client? client}) : _client = client ?? http.Client();
+  FrameApiService({http.Client? client, this.s = AppStrings.vi})
+      : _client = client ?? http.Client();
 
   void dispose() {
     _client.close();
@@ -191,15 +194,15 @@ class FrameApiService {
     final h = targetHost ?? host;
     if (e is TimeoutException) {
       return FrameApiException(
-        'Quá thời gian phản hồi từ khung ảnh ($h). Vui lòng kiểm tra nguồn hoặc Wi-Fi.',
+        s.frameTimeout(h),
         isConnectionError: true,
       );
     }
     if (e is FormatException) {
-      return const FrameApiException('Dữ liệu phản hồi từ khung ảnh không hợp lệ.');
+      return FrameApiException(s.invalidResponseFormat);
     }
     return FrameApiException(
-      'Mất kết nối tới khung ảnh ($h). Vui lòng kiểm tra nguồn điện hoặc mạng Wi-Fi.',
+      s.frameDisconnectedDetail(h),
       isConnectionError: true,
     );
   }
@@ -210,11 +213,11 @@ class FrameApiService {
 
   void _checkResponseStatus(http.Response res) {
     if (res.statusCode == 401) {
-      throw const FrameUnauthorizedException();
+      throw FrameUnauthorizedException(s.unauthorizedDefaultMsg);
     }
     if (res.statusCode != 200) {
       final msg = _decodeBody(res);
-      throw FrameApiException(msg.isNotEmpty ? msg : 'Lỗi HTTP ${res.statusCode}');
+      throw FrameApiException(msg.isNotEmpty ? msg : s.httpError(res.statusCode));
     }
   }
 
@@ -238,13 +241,15 @@ class FrameApiService {
             )
             .timeout(const Duration(seconds: 6));
         if (res.statusCode == 401) {
-          completer.completeError(const FrameUnauthorizedException());
+          completer.completeError(
+            FrameUnauthorizedException(s.unauthorizedDefaultMsg),
+          );
         } else if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
           _thumbCache[cacheKey] = res.bodyBytes;
           completer.complete(res.bodyBytes);
         } else {
           completer.completeError(
-            FrameApiException('Lỗi tải ảnh thu nhỏ (HTTP ${res.statusCode})'),
+            FrameApiException(s.thumbLoadError(res.statusCode)),
           );
         }
       } catch (e) {
@@ -269,7 +274,7 @@ class FrameApiService {
       }
       final body = _decodeBody(res);
       throw FrameApiException(
-        body.isNotEmpty ? body : 'Ghép đôi thất bại (HTTP ${res.statusCode})',
+        body.isNotEmpty ? body : s.pairFailedHttp(res.statusCode),
       );
     } catch (e) {
       throw _mapError(e, targetIp);

@@ -36,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> {
   AppStrings _s = AppStrings.vi;
 
   bool _loading = true;
+  bool _refreshingGallery = false;
   bool _connected = false;
   bool _unauthorized = false;
   bool _busy = false;
@@ -74,8 +75,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _connected &&
           !_unauthorized &&
           !_busy &&
-          !_uploading) {
-        _refreshGallery();
+          !_uploading &&
+          !_refreshingGallery) {
+        _refreshGallery(includeRemoteStatus: false);
       }
     });
   }
@@ -98,10 +100,13 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _initAll() async {
     final prefs = await SharedPreferences.getInstance();
     final savedLang = prefs.getString(_prefKeyLang) ?? 'vi';
+    final langStrings = savedLang == 'en' ? AppStrings.en : AppStrings.vi;
+    _api.s = langStrings;
+    _telegram.s = langStrings;
     await _telegram.init();
     if (mounted) {
       setState(() {
-        _s = savedLang == 'en' ? AppStrings.en : AppStrings.vi;
+        _s = langStrings;
         _tgTokenCtrl.text = _telegram.botToken;
         _tgChatIdCtrl.text = _telegram.chatId;
       });
@@ -112,7 +117,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _toggleLanguage() async {
     final next = _s.isVi ? AppStrings.en : AppStrings.vi;
-    setState(() => _s = next);
+    _api.s = next;
+    _telegram.s = next;
+    setState(() {
+      _s = next;
+      if (_unauthorized) {
+        _errorMsg = next.lockedMsg;
+      } else if (!_connected && _errorMsg != null) {
+        _errorMsg = next.disconnectedFrom(_api.host);
+      }
+    });
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefKeyLang, next.code);
   }
@@ -166,8 +180,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _showToast(e.message, error: true);
       return null;
     } on TimeoutException {
-      final msg =
-          'Quá thời gian phản hồi từ khung ảnh (${_api.host}). Kiểm tra nguồn điện hoặc Wi-Fi.';
+      final msg = _s.frameTimeout(_api.host);
       _applyDisconnectedState(_s.disconnectedFrom(_api.host));
       _showToast(
         errorPrefix != null ? '$errorPrefix: $msg' : msg,
@@ -185,7 +198,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return null;
     } catch (e) {
       _showToast(
-        errorPrefix != null ? '$errorPrefix: $e' : 'Lỗi: $e',
+        errorPrefix != null ? '$errorPrefix: $e' : _s.genericError(e),
         error: true,
       );
       return null;
@@ -210,12 +223,19 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
-  Future<void> _refreshGallery({bool showToastOnError = false}) async {
-    setState(() {
-      _loading = _gallery == null;
-      _errorMsg = null;
-      _unauthorized = false;
-    });
+  Future<void> _refreshGallery({
+    bool showToastOnError = false,
+    bool includeRemoteStatus = true,
+  }) async {
+    if (_refreshingGallery) return;
+    _refreshingGallery = true;
+    if (mounted) {
+      setState(() {
+        _loading = _gallery == null;
+        _errorMsg = null;
+        _unauthorized = false;
+      });
+    }
     try {
       final data = await _api
           .fetchGallery()
@@ -231,7 +251,9 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         _loading = false;
       });
-      unawaited(_refreshRemoteStatusQuietly());
+      if (includeRemoteStatus) {
+        unawaited(_refreshRemoteStatusQuietly());
+      }
     } on FrameUnauthorizedException catch (e) {
       _applyUnauthorizedState(e.message);
       if (showToastOnError) _showToast(e.message, error: true);
@@ -241,14 +263,16 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       _applyDisconnectedState(_s.disconnectedFrom(_api.host));
       if (showToastOnError) {
-        _showToast('Không thể kết nối khung ảnh: $e', error: true);
+        _showToast(_s.cannotConnectFrame(e), error: true);
       }
+    } finally {
+      _refreshingGallery = false;
     }
   }
 
   Future<bool> _connectToFrameAp(String ssid, String pass) async {
     if (!_wifi.isSupported || ssid.isEmpty) return false;
-    _showToast('Đang kết nối điện thoại vào Wi-Fi $ssid...');
+    _showToast(_s.connectingPhoneWifi(ssid));
     final ok = await _wifi.connectToAp(ssid: ssid, password: pass);
     if (ok) {
       await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -273,7 +297,7 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     }
-    throw lastErr ?? const FrameApiException('Không thể ghép đôi với khung ảnh');
+    throw lastErr ?? FrameApiException(_s.pairFailedGeneric);
   }
 
   Future<void> _showApPairFallbackDialog({
@@ -288,14 +312,8 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF131721),
-        title: const Text('Kết nối Wi-Fi & Ghép đôi Khung'),
-        content: SelectableText(
-          '$reason\n\n'
-          'Hãy kiểm tra kết nối Wi-Fi trên điện thoại tới:\n'
-          'SSID: $ap\n'
-          'Mật khẩu: $pw\n\n'
-          'Sau khi đã nối Wi-Fi, bấm nút bên dưới để hoàn tất ghép đôi ngay (không cần quét lại):',
-        ),
+        title: Text(_s.apPairDialogTitle),
+        content: SelectableText(_s.apPairDialogBody(reason, ap, pw)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -312,15 +330,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       await _pairWithRetry(ip, pin, attempts: 3);
                       return true;
                     },
-                    errorPrefix: 'Lỗi ghép đôi',
+                    errorPrefix: _s.pairErrorPrefix,
                   );
                   if (ok == true) {
-                    _showToast('Đã nối $ap & ghép đôi thành công!');
+                    _showToast(_s.pairedWifiSuccess(ap));
                     await _refreshGallery();
                   }
                 }
               },
-              child: const Text('Tự nối lại'),
+              child: Text(_s.autoReconnectBtn),
             ),
           FilledButton(
             onPressed: () async {
@@ -330,14 +348,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   await _pairWithRetry(ip, pin, attempts: 2);
                   return true;
                 },
-                errorPrefix: 'Lỗi ghép đôi',
+                errorPrefix: _s.pairErrorPrefix,
               );
               if (ok == true) {
-                _showToast('Ghép đôi thành công!');
+                _showToast(_s.pairSuccessToast);
                 await _refreshGallery();
               }
             },
-            child: const Text('Ghép đôi ngay'),
+            child: Text(_s.pairNowBtn),
           ),
         ],
       ),
@@ -347,7 +365,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _scanQr() async {
     final raw = await Navigator.of(
       context,
-    ).push<String>(MaterialPageRoute(builder: (_) => const QrScannerScreen()));
+    ).push<String>(MaterialPageRoute(builder: (_) => QrScannerScreen(s: _s)));
     if (raw == null || raw.isEmpty || !mounted) return;
 
     try {
@@ -360,10 +378,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
         if (ap.isEmpty) {
           await _wifi.unbindAp();
-          _showToast('Đang kết nối tới khung ảnh ($ip)...');
+          _showToast(_s.connectingFrameIp(ip));
           try {
             await _pairWithRetry(ip, pin, attempts: 2);
-            _showToast('Kết nối & ghép đôi khung ảnh thành công!');
+            _showToast(_s.pairedLanSuccess);
             await _refreshGallery();
           } catch (err) {
             if (!mounted) return;
@@ -371,10 +389,8 @@ class _HomeScreenState extends State<HomeScreen> {
               context: context,
               builder: (ctx) => AlertDialog(
                 backgroundColor: const Color(0xFF131721),
-                title: const Text('Không gọi được tới Khung ảnh'),
-                content: SelectableText(
-                  '$err\n\nKhung ảnh đang ở mạng Wi-Fi LAN ($ip). Hãy đảm bảo điện thoại đang nối cùng mạng Wi-Fi nhà với khung ảnh rồi quét lại.',
-                ),
+                title: Text(_s.unreachableFrameTitle),
+                content: SelectableText(_s.unreachableFrameBody(err, ip)),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(ctx),
@@ -390,7 +406,7 @@ class _HomeScreenState extends State<HomeScreen> {
             final joined = await _connectToFrameAp(ap, pw);
             try {
               await _pairWithRetry(ip, pin, attempts: joined ? 3 : 1);
-              _showToast('Đã nối Wi-Fi $ap & ghép đôi khung ảnh thành công!');
+              _showToast(_s.pairedWifiSuccess(ap));
               await _refreshGallery();
               return;
             } catch (err) {
@@ -406,7 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
           } else {
             try {
               await _pairWithRetry(ip, pin, attempts: 1);
-              _showToast('Ghép đôi khung ảnh thành công!');
+              _showToast(_s.pairSuccessToast);
               await _refreshGallery();
             } catch (_) {
               await _showApPairFallbackDialog(
@@ -414,7 +430,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 pin: pin,
                 ap: ap,
                 pw: pw,
-                reason: 'Khung ảnh đang phát Wi-Fi trực tiếp ($ap).',
+                reason: _s.frameInApModeReason(ap),
               );
             }
             return;
@@ -432,13 +448,13 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         if (ok) {
           await _api.setHost('192.168.4.1');
-          _showToast('Đã nối vào ${wifiCreds.ssid}!');
+          _showToast(_s.joinedWifiToast(wifiCreds.ssid));
           await _refreshGallery(showToastOnError: true);
           return;
         }
       }
       _showToast(
-        'Hãy nối Wi-Fi ${wifiCreds.ssid} (MK: ${wifiCreds.password})',
+        _s.joinWifiManualHint(wifiCreds.ssid, wifiCreds.password),
         error: true,
       );
       return;
@@ -448,30 +464,30 @@ class _HomeScreenState extends State<HomeScreen> {
       final uri = Uri.tryParse(raw);
       if (uri != null && uri.host.isNotEmpty) {
         await _api.setHost(uri.host);
-        _showToast('Đã đổi địa chỉ khung → ${uri.host}');
+        _showToast(_s.hostChangedTo(uri.host));
         await _refreshGallery(showToastOnError: true);
         return;
       }
     }
 
-    _showToast('Mã QR không hợp lệ: $raw', error: true);
+    _showToast(_s.invalidQrPayload(raw), error: true);
   }
 
   Future<void> _submitManualPin() async {
     final pin = _pinCtrl.text.trim();
     if (pin.length != 6) {
-      _showToast('Vui lòng nhập đủ mã PIN 6 chữ số!', error: true);
+      _showToast(_s.enterSixDigitPin, error: true);
       return;
     }
     setState(() => _pairingPin = true);
     try {
       final res = await _guard(
         () => _api.pairWithPin(_api.host, pin),
-        errorPrefix: 'Ghép đôi thất bại',
+        errorPrefix: _s.pairFailedPrefix,
       );
       if (res != null) {
         _pinCtrl.clear();
-        _showToast('Ghép đôi PIN thành công! Đã mở khóa.');
+        _showToast(_s.pinPairSuccess);
         await _refreshGallery();
       }
     } finally {
@@ -489,11 +505,11 @@ class _HomeScreenState extends State<HomeScreen> {
       final msg = await _guard(
         () => _api.uploadPhoto(mediaBytes, filename: filename),
         timeout: const Duration(seconds: 22),
-        errorPrefix: 'Gửi thất bại',
+        errorPrefix: _s.uploadFailedPrefix,
       );
       if (msg != null) {
         _showToast(msg);
-        await _refreshGallery();
+        await _refreshGallery(includeRemoteStatus: false);
       }
     } finally {
       if (mounted) setState(() => _uploading = false);
@@ -510,10 +526,7 @@ class _HomeScreenState extends State<HomeScreen> {
       targetChatId: _tgChatIdCtrl.text,
     );
     if (!_telegram.isConfigured) {
-      _showToast(
-        'Hãy cài đặt Telegram Bot Token & Chat ID trong tab Thiết bị trước!',
-        error: true,
-      );
+      _showToast(_s.configureTelegramFirst, error: true);
       setState(() => _tabIndex = 2);
       return;
     }
@@ -539,8 +552,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _detectTelegramChatId() async {
     setState(() => _detectingChat = true);
+    final shouldPauseFrame =
+        _connected && !_unauthorized && _gallery != null && _remoteEnabled;
+    if (shouldPauseFrame) {
+      // Tạm dừng auto-poll trên khung ảnh (nếu đang chung mạng LAN) để khung không đọc mất tin nhắn test
+      await _api
+          .saveRemoteConfig(enabled: false, chatId: _tgChatIdCtrl.text.trim())
+          .catchError((_) {});
+    }
     try {
-      final found = await _telegram.detectLatestChatId(_tgTokenCtrl.text);
+      final found = await _telegram.detectLatestChatId(
+        _tgTokenCtrl.text,
+        longPollSec: 8,
+        onWaitingForMessage: () => _showToast(_s.detectingChatWaitToast),
+      );
       if (!mounted) return;
       setState(() {
         _tgChatIdCtrl.text = found.chatId;
@@ -549,10 +574,20 @@ class _HomeScreenState extends State<HomeScreen> {
         token: _tgTokenCtrl.text,
         targetChatId: found.chatId,
       );
-      _showToast('Đã tìm thấy Chat ID: ${found.chatId} (${found.title})');
+      _showToast(_s.chatIdFoundToast(found.chatId, found.title));
     } catch (e) {
       _showToast('$e', error: true);
     } finally {
+      if (shouldPauseFrame && _tgChatIdCtrl.text.trim().isNotEmpty) {
+        final tok = _tgTokenCtrl.text.trim();
+        await _api
+            .saveRemoteConfig(
+              enabled: true,
+              token: tok.isNotEmpty ? tok : null,
+              chatId: _tgChatIdCtrl.text.trim(),
+            )
+            .catchError((_) {});
+      }
       if (mounted) setState(() => _detectingChat = false);
     }
   }
@@ -563,11 +598,14 @@ class _HomeScreenState extends State<HomeScreen> {
     await _telegram.saveLocalCredentials(token: tok, targetChatId: cid);
     setState(() {});
 
+    if (_remoteEnabled && _telegram.primaryChatId.isEmpty) {
+      _showToast(_s.enterChatIdRequired, error: true);
+      return;
+    }
+
     final ready = _connected && !_unauthorized && _gallery != null;
     if (!ready) {
-      _showToast(
-        'Đã lưu cấu hình gửi từ xa trên điện thoại! (Nối chung mạng với Khung 1 lần để đồng bộ sang mạch)',
-      );
+      _showToast(_s.savedRemoteLocalOnly);
       return;
     }
 
@@ -581,9 +619,9 @@ class _HomeScreenState extends State<HomeScreen> {
           chatId: cid,
         );
         ok = true;
-      }, errorPrefix: 'Lỗi đồng bộ lên Khung');
+      }, errorPrefix: _s.syncRemoteErrorPrefix);
       if (ok) {
-        _showToast('Đã đồng bộ cấu hình nhận từ xa lên Khung ảnh!');
+        _showToast(_s.syncedRemoteToFrameToast);
         await Future<void>.delayed(const Duration(seconds: 2));
         await _refreshRemoteStatusQuietly();
       }
@@ -606,7 +644,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_connected && !_unauthorized) {
         unawaited(_api.triggerRemoteCheckNow().catchError((_) {}));
       }
-      _showToast('☁️ Đã gửi lời nhắn từ xa tới Khung ảnh!');
+      _showToast(_s.sentQuickNoteToast);
     } catch (e) {
       _showToast('$e', error: true);
     } finally {
@@ -615,30 +653,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _editHostDialog() async {
-    final ctrl = TextEditingController(text: _api.host);
     final saved = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF131721),
-        title: const Text('Địa chỉ IP / mDNS Khung ảnh'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            hintText: '192.168.4.1 hoặc photoframe.local',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(_s.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('Kết nối'),
-          ),
-        ],
-      ),
+      builder: (_) => _HostEditDialog(initialHost: _api.host, s: _s),
     );
     if (saved != null && saved.trim().isNotEmpty) {
       if (!saved.contains('192.168.4.1')) {
@@ -676,8 +693,8 @@ class _HomeScreenState extends State<HomeScreen> {
     await _guard(() async {
       await _api.deletePhoto(item.name);
       ok = true;
-    }, errorPrefix: 'Lỗi xóa ảnh', trackBusy: true);
-    if (ok) await _refreshGallery();
+    }, errorPrefix: _s.deletePhotoErrorPrefix, trackBusy: true);
+    if (ok) await _refreshGallery(includeRemoteStatus: false);
   }
 
   Future<void> _inspectPhotoDialog(PhotoItem item) async {
@@ -719,10 +736,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 await _guard(() async {
                   await _api.selectPhoto(item.name);
                   ok = true;
-                }, errorPrefix: 'Lỗi chọn ảnh', trackBusy: true);
-                if (ok) await _refreshGallery();
+                }, errorPrefix: _s.selectPhotoErrorPrefix, trackBusy: true);
+                if (ok) await _refreshGallery(includeRemoteStatus: false);
               },
-              child: Text(_s.isVi ? 'Hiển thị lên khung' : 'Show on Frame'),
+              child: Text(_s.showOnFrameBtn),
             ),
           ],
         ),
@@ -917,7 +934,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   await _guard(
                                     () =>
                                         _api.setBrightness(preset, save: true),
-                                    errorPrefix: 'Lỗi lưu độ sáng',
+                                    errorPrefix: _s.saveBrightnessErrorPrefix,
                                   );
                                 },
                                 child: Container(
@@ -976,7 +993,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         onChangeEnd: (v) async {
                           await _guard(
                             () => _api.setBrightness(v.round(), save: true),
-                            errorPrefix: 'Lỗi lưu độ sáng',
+                            errorPrefix: _s.saveBrightnessErrorPrefix,
                           );
                         },
                       ),
@@ -998,10 +1015,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                           );
                                           ok = true;
                                         },
-                                        errorPrefix: 'Lỗi trình chiếu',
+                                        errorPrefix: _s.slideshowErrorPrefix,
                                         trackBusy: true,
                                       );
-                                      if (ok) await _refreshGallery();
+                                      if (ok) {
+                                        await _refreshGallery(
+                                          includeRemoteStatus: false,
+                                        );
+                                      }
                                     },
                               icon: Icon(
                                 g.slideshow ? Icons.stop : Icons.play_arrow,
@@ -1035,10 +1056,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                   await _api.setSlideshow(sec: v);
                                   ok = true;
                                 },
-                                errorPrefix: 'Lỗi đổi chu kỳ chiếu',
+                                errorPrefix: _s.slideIntervalErrorPrefix,
                                 trackBusy: true,
                               );
-                              if (ok) await _refreshGallery();
+                              if (ok) {
+                                await _refreshGallery(
+                                  includeRemoteStatus: false,
+                                );
+                              }
                             },
                           ),
                           const SizedBox(width: 4),
@@ -1055,10 +1080,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                   );
                                   ok = true;
                                 },
-                                errorPrefix: 'Lỗi đổi phát ngẫu nhiên',
+                                errorPrefix: _s.shuffleErrorPrefix,
                                 trackBusy: true,
                               );
-                              if (ok) await _refreshGallery();
+                              if (ok) {
+                                await _refreshGallery(
+                                  includeRemoteStatus: false,
+                                );
+                              }
                             },
                           ),
                         ],
@@ -1190,10 +1219,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                     await _api.selectPhoto(item.name);
                                     ok = true;
                                   },
-                                  errorPrefix: 'Lỗi chọn ảnh',
+                                  errorPrefix: _s.selectPhotoErrorPrefix,
                                   trackBusy: true,
                                 );
-                                if (ok) await _refreshGallery();
+                                if (ok) {
+                                  await _refreshGallery(
+                                    includeRemoteStatus: false,
+                                  );
+                                }
                               },
                               onLongPress: () => _inspectPhotoDialog(item),
                               child: Container(
@@ -1413,7 +1446,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (_remoteFrameStatusText.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Text(
-                    'Trạng thái Khung: $_remoteFrameStatusText',
+                    _s.frameRemoteStatusLine(_remoteFrameStatusText),
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: Colors.greenAccent,
@@ -1456,9 +1489,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     Expanded(
                       child: TextField(
                         controller: _tgChatIdCtrl,
-                        keyboardType: TextInputType.number,
+                        keyboardType: TextInputType.text,
                         decoration: InputDecoration(
                           labelText: _s.chatIdLabel,
+                          hintText: _s.chatIdHint,
                           isDense: true,
                           border: const OutlineInputBorder(),
                         ),
@@ -1506,7 +1540,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         onPressed: () async {
                           await _guard(
                             () => _api.triggerRemoteCheckNow(),
-                            errorPrefix: 'Lỗi kiểm tra từ xa',
+                            errorPrefix: _s.remoteCheckErrorPrefix,
                           );
                           await Future<void>.delayed(
                             const Duration(seconds: 2),
@@ -1641,7 +1675,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         OutlinedButton.icon(
                           onPressed: () => _guard(
                             () => _api.triggerFrameQr('app'),
-                            errorPrefix: 'Lỗi mở QR',
+                            errorPrefix: _s.openQrErrorPrefix,
                           ),
                           icon: const Icon(Icons.qr_code_2, size: 18),
                           label: Text(_s.showAppQr),
@@ -1649,7 +1683,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         OutlinedButton.icon(
                           onPressed: () => _guard(
                             () => _api.triggerFrameQr('off'),
-                            errorPrefix: 'Lỗi tắt QR',
+                            errorPrefix: _s.closeQrErrorPrefix,
                           ),
                           icon: const Icon(Icons.close, size: 18),
                           label: Text(_s.hideQr),
@@ -1691,7 +1725,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 setState(() => _scanningWifi = true);
                                 final list = await _guard(
                                   () => _api.scanWifi(),
-                                  errorPrefix: 'Lỗi quét Wi-Fi',
+                                  errorPrefix: _s.scanWifiErrorPrefix,
                                 );
                                 if (mounted) {
                                   setState(() {
@@ -1765,7 +1799,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     final ssid = _wifiSsidCtrl.text.trim();
                                     if (ssid.isEmpty) {
                                       _showToast(
-                                        'Vui lòng nhập tên Wi-Fi (SSID)!',
+                                        _s.enterWifiSsidToast,
                                         error: true,
                                       );
                                       return;
@@ -1778,15 +1812,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                         _wifiPassCtrl.text,
                                       );
                                       savedOk = true;
-                                    }, errorPrefix: 'Lỗi lưu Wi-Fi');
+                                    }, errorPrefix: _s.saveWifiErrorPrefix);
                                     if (mounted) {
                                       setState(() => _savingWifi = false);
                                     }
                                     if (savedOk) {
                                       await _wifi.unbindAp();
-                                      _showToast(
-                                        'Đang nối Wi-Fi nhà... Chờ ~9 giây',
-                                      );
+                                      _showToast(_s.connectingHomeWifiToast);
                                       Future<void>.delayed(
                                         const Duration(seconds: 9),
                                         _refreshGallery,
@@ -1810,16 +1842,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                   await _guard(() async {
                                     await _api.clearWifi();
                                     ok = true;
-                                  }, errorPrefix: 'Lỗi xóa Wi-Fi');
+                                  }, errorPrefix: _s.clearWifiErrorPrefix);
                                   if (mounted) {
                                     setState(() => _savingWifi = false);
                                   }
                                   if (ok) {
                                     _wifiSsidCtrl.clear();
                                     _wifiPassCtrl.clear();
-                                    _showToast(
-                                      'Đã xóa Wi-Fi nhà. Khung chuyển sang chế độ AP.',
-                                    );
+                                    _showToast(_s.clearedHomeWifiToast);
                                     await _refreshGallery();
                                   }
                                 },
@@ -1913,10 +1943,15 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         backgroundColor: const Color(0xFF0E131F),
         selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() {
-          _tabIndex = idx;
-          _studioScrollLocked = false;
-        }),
+        onDestinationSelected: (idx) {
+          setState(() {
+            _tabIndex = idx;
+            _studioScrollLocked = false;
+          });
+          if (idx == 2 && _connected && !_unauthorized) {
+            unawaited(_refreshRemoteStatusQuietly());
+          }
+        },
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.crop_rotate_outlined),
@@ -2005,6 +2040,59 @@ class _SerialPhotoThumbState extends State<_SerialPhotoThumb> {
           ),
         );
       },
+    );
+  }
+}
+
+class _HostEditDialog extends StatefulWidget {
+  final String initialHost;
+  final AppStrings s;
+
+  const _HostEditDialog({required this.initialHost, required this.s});
+
+  @override
+  State<_HostEditDialog> createState() => _HostEditDialogState();
+}
+
+class _HostEditDialogState extends State<_HostEditDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialHost);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: const Color(0xFF131721),
+      title: Text(widget.s.hostDialogTitle),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: widget.s.hostDialogHint,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (val) => Navigator.pop(context, val),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.s.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text),
+          child: Text(widget.s.connectBtn),
+        ),
+      ],
     );
   }
 }

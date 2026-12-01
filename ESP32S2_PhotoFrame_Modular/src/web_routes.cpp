@@ -47,12 +47,13 @@ static bool isAuthorizedRequest() {
 static void handleRoot() {
   Serial.printf("[HTTP] / from %s, heap=%u\n",
                 server.client().remoteIP().toString().c_str(), ESP.getFreeHeap());
-  const size_t total = strlen_P(index_html);
+  const size_t total = index_html_gz_len;
+  server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("Connection", "close");
   server.setContentLength(total);
-  server.send(200, "text/html", "");
-  const char *ptr = index_html;
+  server.send(200, "text/html; charset=utf-8", "");
+  const char *ptr = reinterpret_cast<const char *>(index_html_gz);
   size_t left = total;
   while (left > 0) {
     size_t n = left > 1024 ? 1024 : left;
@@ -61,7 +62,7 @@ static void handleRoot() {
     left -= n;
     delay(1);
   }
-  Serial.println("[HTTP] / sent");
+  Serial.println("[HTTP] / (gzip) sent");
 }
 
 static void handleCaptivePortal() {
@@ -341,7 +342,7 @@ static void handleInfo() {
 
 static void handlePair() {
   if (qrMode != QR_APP_PAIR || currentPairPin.isEmpty()) {
-    server.send(403, "text/plain", "Hay giu nut BOOT 3s tren khung anh de mo QR ghep doi!");
+    server.send(403, "text/plain; charset=utf-8", "Hãy giữ nút BOOT 3s trên khung ảnh để mở QR ghép đôi!");
     return;
   }
   String pin = server.arg("pin");
@@ -349,14 +350,50 @@ static void handlePair() {
   pin.trim();
   key.trim();
 
-  if (pin != currentPairPin || key.length() < 8 || key.length() > 64) {
-    server.send(403, "text/plain", "Ma PIN hoac Key khong hop le");
+  if (key.length() < 8 || key.length() > 64) {
+    server.send(400, "text/plain; charset=utf-8", "Key thiết bị không hợp lệ");
     return;
   }
 
+  if (pin != currentPairPin) {
+    ++pairPinFailCount;
+    if (pairPinFailCount >= MAX_PIN_ATTEMPTS) {
+      currentPairPin = "";
+      pairPinFailCount = 0;
+      triggerQrClose = true;
+      server.send(403, "text/plain; charset=utf-8",
+                  "Nhập sai PIN quá 5 lần! Đã hủy mã QR, hãy giữ nút BOOT 3s trên khung để tạo mã mới.");
+      return;
+    }
+    uint8_t remain = MAX_PIN_ATTEMPTS - pairPinFailCount;
+    server.send(403, "text/plain; charset=utf-8",
+                "Mã PIN không đúng (còn " + String(remain) + " lần thử)");
+    return;
+  }
+
+  pairPinFailCount = 0;
+
   if (!isKeyValid(key)) {
-    if (!pairedKeysRaw.isEmpty()) pairedKeysRaw += "\n";
-    pairedKeysRaw += key;
+    std::vector<String> keys;
+    int start = 0;
+    while (start < (int)pairedKeysRaw.length()) {
+      int nl = pairedKeysRaw.indexOf('\n', start);
+      String line = (nl < 0) ? pairedKeysRaw.substring(start) : pairedKeysRaw.substring(start, nl);
+      line.trim();
+      if (!line.isEmpty()) keys.push_back(line);
+      if (nl < 0) break;
+      start = nl + 1;
+    }
+    while (keys.size() >= MAX_PAIRED_DEVICES) {
+      keys.erase(keys.begin());
+    }
+    keys.push_back(key);
+
+    pairedKeysRaw = "";
+    for (size_t i = 0; i < keys.size(); ++i) {
+      if (i > 0) pairedKeysRaw += "\n";
+      pairedKeysRaw += keys[i];
+    }
     prefs.putString("paired_keys", pairedKeysRaw);
   }
 
@@ -383,12 +420,29 @@ static void handleRemoteGet() {
   server.send(200, "application/json", json);
 }
 
+static bool hasValidChatIdString(const String &s) {
+  for (size_t i = 0; i < s.length(); ++i) {
+    if (s[i] >= '0' && s[i] <= '9') return true;
+  }
+  return false;
+}
+
 static void handleRemoteSave() {
   if (!isAuthorizedRequest()) return;
-  if (server.hasArg("enabled")) {
-    remoteEnabled = (server.arg("enabled") == "1");
-    prefs.putBool("tg_enable", remoteEnabled);
+  if (server.arg("clear") == "1") {
+    remoteEnabled = false;
+    tgBotToken = "";
+    tgChatId = "";
+    tgUpdateOffset = 0;
+    prefs.remove("tg_enable");
+    prefs.remove("tg_token");
+    prefs.remove("tg_chat");
+    prefs.remove("tg_offset");
+    remoteLastStatus = "Da xoa cau hinh tu xa";
+    server.send(200, "text/plain", "Saved");
+    return;
   }
+
   if (server.hasArg("token")) {
     String tok = server.arg("token");
     tok.trim();
@@ -403,17 +457,20 @@ static void handleRemoteSave() {
     tgChatId = cid;
     prefs.putString("tg_chat", tgChatId);
   }
-  if (server.arg("clear") == "1") {
-    remoteEnabled = false;
-    tgBotToken = "";
-    tgChatId = "";
-    tgUpdateOffset = 0;
-    prefs.remove("tg_enable");
-    prefs.remove("tg_token");
-    prefs.remove("tg_chat");
-    prefs.remove("tg_offset");
-    remoteLastStatus = "Da xoa cau hinh tu xa";
-  } else if (remoteEnabled && tgBotToken.length() > 15) {
+  if (server.hasArg("enabled")) {
+    bool wantEnable = (server.arg("enabled") == "1");
+    if (wantEnable && !hasValidChatIdString(tgChatId)) {
+      remoteEnabled = false;
+      prefs.putBool("tg_enable", false);
+      remoteLastStatus = "Chua nhap Chat ID duoc phep gui!";
+      server.send(400, "text/plain; charset=utf-8",
+                  "Bắt buộc nhập ít nhất 1 Chat ID để bật tự động nhận ảnh từ xa!");
+      return;
+    }
+    remoteEnabled = wantEnable;
+    prefs.putBool("tg_enable", remoteEnabled);
+  }
+  if (remoteEnabled && tgBotToken.length() > 15 && hasValidChatIdString(tgChatId)) {
     triggerRemotePollNow = true;
   }
   server.send(200, "text/plain", "Saved");
@@ -446,12 +503,35 @@ static void handleUpload() {
       }
     }
 
+    if (isRemoteBusy) {
+      uploadHasError = true;
+      uploadMessage = "Khung đang đồng bộ ảnh từ xa, vui lòng thử lại sau vài giây!";
+      return;
+    }
+
     if (uploadTempFile) uploadTempFile.close();
     LittleFS.remove("/upload.tmp");
 
-    if (LittleFS.totalBytes() - LittleFS.usedBytes() < 40000) {
+    long contentLen = server.hasHeader("Content-Length")
+                          ? server.header("Content-Length").toInt()
+                          : 0;
+    if (contentLen > (long)(MAX_UPLOAD_SIZE + 4096)) {
       uploadHasError = true;
-      uploadMessage = "Bộ nhớ Flash đã đầy! Vui lòng xóa bớt ảnh.";
+      uploadMessage = "File ảnh vượt quá 300 KB!";
+      return;
+    }
+
+    size_t expectedBytes = (contentLen > 256)
+                               ? (size_t)(contentLen - 128)
+                               : (64 * 1024);
+    size_t requiredFree = expectedBytes + FS_SAFETY_MARGIN;
+    size_t freeNow = getFreeStorageBytes();
+    if (freeNow < requiredFree) {
+      uploadHasError = true;
+      uploadMessage = "Bộ nhớ Flash không đủ (cần ~" +
+                      String((requiredFree + 1023) / 1024) +
+                      " KB, còn trống " + String(freeNow / 1024) +
+                      " KB). Vui lòng xóa bớt ảnh cũ!";
       return;
     }
 
@@ -465,6 +545,11 @@ static void handleUpload() {
       if (uploadWrittenBytes + upload.currentSize > MAX_UPLOAD_SIZE) {
         uploadHasError = true;
         uploadMessage = "File ảnh vượt quá 300 KB!";
+        uploadTempFile.close();
+        LittleFS.remove("/upload.tmp");
+      } else if (getFreeStorageBytes() < upload.currentSize + 8192) {
+        uploadHasError = true;
+        uploadMessage = "Bộ nhớ Flash đã đầy! Vui lòng xóa bớt ảnh cũ.";
         uploadTempFile.close();
         LittleFS.remove("/upload.tmp");
       } else {
@@ -543,12 +628,12 @@ static void handleUpload() {
 }
 
 void setupWebRoutes() {
-  const char *headerKeys[] = {"X-Frame-Key"};
-  server.collectHeaders(headerKeys, 1);
+  const char *headerKeys[] = {"X-Frame-Key", "Content-Length"};
+  server.collectHeaders(headerKeys, 2);
 
   server.on("/", HTTP_GET, handleRoot);
   server.on("/upload", HTTP_POST, []() {
-    int code = uploadOk ? 200 : (uploadMessage.startsWith("Unauthorized") ? 401 : 400);
+    int code = uploadOk ? 200 : (uploadMessage.startsWith("Unauthorized") ? 401 : (uploadMessage.startsWith("Khung đang đồng bộ") ? 503 : 400));
     server.send(code, "text/plain; charset=utf-8", uploadMessage);
     uploadOk = false;
     uploadHasError = false;

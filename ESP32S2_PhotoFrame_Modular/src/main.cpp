@@ -55,9 +55,11 @@ volatile bool triggerPairSuccess = false;
 uint32_t qrShownAt = 0;
 static uint32_t pairSuccessUntil = 0;
 String currentPairPin = "";
+uint8_t pairPinFailCount = 0;
 String pairedKeysRaw = "";
 
 bool remoteEnabled = false;
+bool isRemoteBusy = false;
 String tgBotToken = "";
 String tgChatId = "";
 int64_t tgUpdateOffset = 0;
@@ -86,6 +88,7 @@ void setup() {
   tgBotToken = prefs.getString("tg_token", "");
   tgChatId = prefs.getString("tg_chat", "");
   tgUpdateOffset = prefs.getLong64("tg_offset", 0);
+  bool savedSlide = prefs.getBool("slide", false);
   if (apSsid.isEmpty() || apPass.length() < 8) {
     generateRandomAP(true);
   }
@@ -105,6 +108,14 @@ void setup() {
   if (activeFile.isEmpty() || !LittleFS.exists(activeFile)) {
     activeFile = photos.empty() ? String("") : photos.front();
     if (!activeFile.isEmpty()) prefs.putString("active", activeFile);
+  }
+  if (savedSlide && photos.size() >= 2) {
+    slideshowEnabled = true;
+  } else {
+    slideshowEnabled = false;
+    if (savedSlide) {
+      prefs.putBool("slide", false);
+    }
   }
 
   // 4. Khởi tạo Wi-Fi (AP + STA + mDNS) & Web Server
@@ -139,6 +150,7 @@ void loop() {
     qrMode = QR_NONE;
     bootMenuState = MENU_NONE;
     currentPairPin = "";
+    pairPinFailCount = 0;
     showStatus("Ghep doi OK!", TFT_GREEN);
     pairSuccessUntil = millis() + 900;
   }
