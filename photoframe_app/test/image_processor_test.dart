@@ -209,5 +209,51 @@ void main() {
         }
       },
     );
+
+    test(
+      'buildMiniAnimationPfa respects zoom & panY framing so tall portrait subjects keep top or bottom region',
+      () async {
+        Uint8List makeTallPortraitPng() {
+          final im = img.Image(width: 120, height: 240);
+          for (int y = 0; y < 240; y++) {
+            for (int x = 0; x < 120; x++) {
+              if (y < 120) {
+                im.setPixelRgb(x, y, 230, 30, 30); // Nửa trên Đỏ
+              } else {
+                im.setPixelRgb(x, y, 30, 60, 235); // Nửa dưới Xanh dương
+              }
+            }
+          }
+          return Uint8List.fromList(img.encodePng(im));
+        }
+
+        final p1 = makeTallPortraitPng();
+        final p2 = makeTallPortraitPng();
+
+        final topRes = await buildMiniAnimationPfa(
+          MiniAnimationBuildRequest(
+            multiPhotoBytes: [p1, p2],
+            deepBlack: false,
+            zoom: 1.4,
+            panY: -1.0, // Căn phần trên
+          ),
+        );
+        final botRes = await buildMiniAnimationPfa(
+          MiniAnimationBuildRequest(
+            multiPhotoBytes: [p1, p2],
+            deepBlack: false,
+            zoom: 1.4,
+            panY: 1.0, // Căn phần dưới
+          ),
+        );
+
+        final topPx = img.decodeJpg(topRes.previewJpegFrames.first)!.getPixel(120, 120);
+        final botPx = img.decodeJpg(botRes.previewJpegFrames.first)!.getPixel(120, 120);
+        expect(topPx.r, greaterThan(180));
+        expect(topPx.b, lessThan(70));
+        expect(botPx.b, greaterThan(180));
+        expect(botPx.r, lessThan(70));
+      },
+    );
   });
 }

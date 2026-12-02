@@ -116,6 +116,46 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
       <button id="wifiSaveBtn" class="btn" style="flex:0 0 auto;padding:6px 14px">💾 Lưu & Kết nối</button>
       <button id="wifiClearBtn" class="btn danger" style="flex:0 0 auto;padding:6px 12px">✕ Quên Wi-Fi</button>
     </div>
+
+    <hr style="border:none;border-top:1px solid var(--card-border);margin:12px 0">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+      <div style="font-size:12.5px;font-weight:700">🖥️ Màn hình, Ngủ đêm & OTA (<span id="fwVerText">v2.2.0</span>)</div>
+      <div id="ntpTimeText" class="small">NTP: --:--</div>
+    </div>
+    <div class="row" style="flex-wrap:wrap;align-items:center;margin-top:8px">
+      <span class="small">Xoay:</span>
+      <select id="rotSel" class="miniSelect">
+        <option value="0">0°</option>
+        <option value="90">90°</option>
+        <option value="180">180°</option>
+        <option value="270">270°</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
+        <input id="clockChk" type="checkbox"> Đồng hồ góc
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
+        <input id="nightChk" type="checkbox"> 🌙 Ngủ đêm
+      </label>
+      <input id="nightStartIn" type="time" value="23:00" class="miniSelect">
+      <span class="small">→</span>
+      <input id="nightEndIn" type="time" value="06:30" class="miniSelect">
+      <select id="nightBrightSel" class="miniSelect" title="Độ sáng ban đêm">
+        <option value="0">0%</option>
+        <option value="5">5%</option>
+        <option value="10">10%</option>
+        <option value="20">20%</option>
+      </select>
+      <button id="saveSettingsBtn" class="btn ghost" style="flex:0 0 auto;padding:6px 12px">💾 Lưu cài đặt</button>
+    </div>
+
+    <div class="row" style="margin-top:10px;align-items:center;flex-wrap:wrap">
+      <input id="otaFileIn" type="file" accept=".bin" style="flex:1;min-width:180px">
+      <button id="otaUploadBtn" class="btn" style="flex:0 0 auto;padding:7px 14px">🚀 Nạp OTA (.bin)</button>
+    </div>
+    <div id="otaProgressWrap" style="display:none;margin-top:8px">
+      <div id="otaStatusText" class="small">Đang tải lên 0%...</div>
+      <div class="storageBar"><div id="otaProgressFill" class="storageFill"></div></div>
+    </div>
   </div>
 
   <div class="mainGrid">
@@ -398,6 +438,20 @@ const slideRandomBtn = document.getElementById('slideRandomBtn');
 const brightSlider = document.getElementById('brightSlider');
 const storageText = document.getElementById('storageText');
 const storageFill = document.getElementById('storageFill');
+const fwVerText = document.getElementById('fwVerText');
+const ntpTimeText = document.getElementById('ntpTimeText');
+const rotSel = document.getElementById('rotSel');
+const clockChk = document.getElementById('clockChk');
+const nightChk = document.getElementById('nightChk');
+const nightStartIn = document.getElementById('nightStartIn');
+const nightEndIn = document.getElementById('nightEndIn');
+const nightBrightSel = document.getElementById('nightBrightSel');
+const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+const otaFileIn = document.getElementById('otaFileIn');
+const otaUploadBtn = document.getElementById('otaUploadBtn');
+const otaProgressWrap = document.getElementById('otaProgressWrap');
+const otaStatusText = document.getElementById('otaStatusText');
+const otaProgressFill = document.getElementById('otaProgressFill');
 
 function updateSlideshowButtonUI() {
   slideshowBtn.textContent = isSlideshowActive ? strings[lang].slideshowOn : strings[lang].slideshowOff;
@@ -1122,6 +1176,27 @@ async function refreshGallery() {
     isSlideRandom = !!data.slideRandom;
     updateSlideshowButtonUI();
 
+    if (data.fwVersion) fwVerText.textContent = 'v' + data.fwVersion;
+    if (typeof data.rotation !== 'undefined') rotSel.value = String(data.rotation);
+    clockChk.checked = !!data.clockOverlay;
+    nightChk.checked = !!data.nightMode;
+    if (typeof data.nightStartMin === 'number') {
+      const h = String(Math.floor(data.nightStartMin / 60)).padStart(2, '0');
+      const m = String(data.nightStartMin % 60).padStart(2, '0');
+      nightStartIn.value = `${h}:${m}`;
+    }
+    if (typeof data.nightEndMin === 'number') {
+      const h = String(Math.floor(data.nightEndMin / 60)).padStart(2, '0');
+      const m = String(data.nightEndMin % 60).padStart(2, '0');
+      nightEndIn.value = `${h}:${m}`;
+    }
+    if (typeof data.nightBright !== 'undefined') {
+      nightBrightSel.value = String(data.nightBright);
+    }
+    ntpTimeText.textContent = data.ntpSynced
+      ? `🕒 ${data.timeStr}${data.nightActive ? ' (🌙 Night)' : ''}`
+      : 'NTP: --:--';
+
     if (typeof data.staConnected !== 'undefined') {
       const curAp = escHtml(data.apSsid || 'ESP32S2_Frame');
       const safeSsid = escHtml(data.staSsid);
@@ -1317,6 +1392,81 @@ wifiClearBtn.addEventListener('click', async () => {
 });
 
 refreshGalleryBtn.addEventListener('click', refreshGallery);
+
+function parseHmToMin(hm, fallbackMin) {
+  const parts = String(hm || '').split(':');
+  if (parts.length !== 2) return fallbackMin;
+  const h = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (isNaN(h) || isNaN(m)) return fallbackMin;
+  return Math.max(0, Math.min(1439, h * 60 + m));
+}
+
+saveSettingsBtn.addEventListener('click', async () => {
+  saveSettingsBtn.disabled = true;
+  try {
+    const fd = new URLSearchParams();
+    fd.append('rot', rotSel.value);
+    fd.append('clock', clockChk.checked ? '1' : '0');
+    fd.append('night', nightChk.checked ? '1' : '0');
+    fd.append('nightStartMin', String(parseHmToMin(nightStartIn.value, 1380)));
+    fd.append('nightEndMin', String(parseHmToMin(nightEndIn.value, 390)));
+    fd.append('nightBright', nightBrightSel.value);
+    const res = await apiFetch('/api/settings', { method: 'POST', body: fd });
+    if (res.ok) {
+      await refreshGallery();
+      alert('✅ Đã lưu cài đặt màn hình & ngủ đêm!');
+    } else if (res.status !== 401) {
+      alert(await res.text());
+    }
+  } catch (e) {
+    alert(strings[lang].connError + e);
+  } finally {
+    saveSettingsBtn.disabled = false;
+  }
+});
+
+otaUploadBtn.addEventListener('click', () => {
+  const f = otaFileIn.files && otaFileIn.files[0];
+  if (!f) { alert('Hãy chọn file firmware .bin trước!'); return; }
+  if (!confirm(`Nạp firmware OTA (${f.name}, ${(f.size / 1024).toFixed(0)} KB) lên Khung ảnh?`)) return;
+
+  otaUploadBtn.disabled = true;
+  otaProgressWrap.style.display = 'block';
+  otaStatusText.textContent = 'Đang nạp OTA 0%...';
+  otaProgressFill.style.width = '0%';
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota?key=' + encodeURIComponent(getOrCreateWebKey()), true);
+  xhr.setRequestHeader('X-Frame-Key', getOrCreateWebKey());
+  xhr.upload.onprogress = (ev) => {
+    if (ev.lengthComputable && ev.total > 0) {
+      const p = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+      otaStatusText.textContent = `Đang nạp OTA ${p}%...`;
+      otaProgressFill.style.width = p + '%';
+    }
+  };
+  xhr.onload = () => {
+    otaUploadBtn.disabled = false;
+    if (xhr.status === 200) {
+      otaStatusText.textContent = '✅ ' + xhr.responseText;
+      otaProgressFill.style.width = '100%';
+      setTimeout(() => refreshGallery(), 8000);
+    } else if (xhr.status === 401) {
+      openPairRequired();
+      otaStatusText.textContent = '🔒 Cần ghép đôi PIN trước khi OTA!';
+    } else {
+      otaStatusText.textContent = '❌ ' + (xhr.responseText || ('HTTP ' + xhr.status));
+    }
+  };
+  xhr.onerror = () => {
+    otaUploadBtn.disabled = false;
+    otaStatusText.textContent = '❌ Mất kết nối khi nạp OTA';
+  };
+  const fd = new FormData();
+  fd.append('firmware', f, f.name);
+  xhr.send(fd);
+});
 
 // Auto-poll active photo & Wi-Fi status while slideshow is running
 setInterval(() => {

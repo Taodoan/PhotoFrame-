@@ -52,3 +52,13 @@ extern String tgChatId;
 extern int64_t tgUpdateOffset;
 extern volatile bool triggerRemotePollNow;
 extern String remoteLastStatus;
+
+// Xoay màn hình, Chế độ Ngủ đêm NTP, Đồng hồ góc & Khởi động lại OTA
+extern uint8_t displayRotation;     // 0..3 -> 0°, 90°, 180°, 270°
+extern bool nightModeEnabled;
+extern uint16_t nightStartMin;      // Phút trong ngày (0..1439), mặc định 23:00 = 1380
+extern uint16_t nightEndMin;        // Phút trong ngày (0..1439), mặc định 06:30 = 390
+extern uint8_t nightBrightPct;      // Độ sáng khi ngủ đêm (0..30%)
+extern bool isNightDimActive;
+extern bool clockOverlayEnabled;
+extern uint32_t pendingRebootAt;

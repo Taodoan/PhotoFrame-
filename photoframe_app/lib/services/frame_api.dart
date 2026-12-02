@@ -83,6 +83,16 @@ class GalleryData {
   final bool slideshow;
   final int slideSec;
   final bool slideRandom;
+  final String fwVersion;
+  final int rotation;
+  final bool nightMode;
+  final int nightStartMin;
+  final int nightEndMin;
+  final int nightBright;
+  final bool nightActive;
+  final bool clockOverlay;
+  final bool ntpSynced;
+  final String timeStr;
   final bool staConnected;
   final String apSsid;
   final String staSsid;
@@ -96,6 +106,16 @@ class GalleryData {
     required this.slideshow,
     required this.slideSec,
     required this.slideRandom,
+    this.fwVersion = '2.2.0',
+    this.rotation = 0,
+    this.nightMode = false,
+    this.nightStartMin = 1380,
+    this.nightEndMin = 390,
+    this.nightBright = 0,
+    this.nightActive = false,
+    this.clockOverlay = false,
+    this.ntpSynced = false,
+    this.timeStr = '',
     required this.staConnected,
     required this.apSsid,
     required this.staSsid,
@@ -110,6 +130,16 @@ class GalleryData {
         slideshow: (j['slideshow'] ?? false) as bool,
         slideSec: (j['slideSec'] ?? 5) as int,
         slideRandom: (j['slideRandom'] ?? false) as bool,
+        fwVersion: (j['fwVersion'] ?? '2.2.0').toString(),
+        rotation: (j['rotation'] ?? 0) as int,
+        nightMode: (j['nightMode'] ?? false) as bool,
+        nightStartMin: (j['nightStartMin'] ?? 1380) as int,
+        nightEndMin: (j['nightEndMin'] ?? 390) as int,
+        nightBright: (j['nightBright'] ?? 0) as int,
+        nightActive: (j['nightActive'] ?? false) as bool,
+        clockOverlay: (j['clockOverlay'] ?? false) as bool,
+        ntpSynced: (j['ntpSynced'] ?? false) as bool,
+        timeStr: (j['timeStr'] ?? '').toString(),
         staConnected: (j['staConnected'] ?? false) as bool,
         apSsid: (j['apSsid'] ?? 'ESP32S2_Frame') as String,
         staSsid: (j['staSsid'] ?? '') as String,
@@ -509,5 +539,91 @@ class FrameApiService {
     } catch (e) {
       throw _mapError(e);
     }
+  }
+
+  Future<void> saveDisplayAndNightSettings({
+    int? rotation,
+    bool? nightMode,
+    int? nightStartMin,
+    int? nightEndMin,
+    int? nightBright,
+    bool? clockOverlay,
+  }) async {
+    final body = <String, String>{
+      if (rotation != null) 'rot': rotation.toString(),
+      if (nightMode != null) 'night': nightMode ? '1' : '0',
+      if (nightStartMin != null) 'nightStartMin': nightStartMin.toString(),
+      if (nightEndMin != null) 'nightEndMin': nightEndMin.toString(),
+      if (nightBright != null) 'nightBright': nightBright.toString(),
+      if (clockOverlay != null) 'clock': clockOverlay ? '1' : '0',
+    };
+    try {
+      final res = await _client
+          .post(_uri('/api/settings'), headers: _headers, body: body)
+          .timeout(const Duration(seconds: 5));
+      _checkResponseStatus(res);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<String> uploadOtaFirmware(
+    Uint8List binBytes, {
+    String filename = 'firmware.bin',
+    void Function(double progress)? onProgress,
+  }) async {
+    if (binBytes.length < 256 || binBytes[0] != 0xE9) {
+      throw FrameApiException(s.invalidOtaBinMsg);
+    }
+    try {
+      final req = _ProgressMultipartRequest(
+        'POST',
+        _uri('/api/ota', {'key': deviceKey}),
+        onProgress: onProgress,
+      );
+      req.headers.addAll(_headers);
+      req.files.add(
+        http.MultipartFile.fromBytes('firmware', binBytes, filename: filename),
+      );
+      final streamed = await _client
+          .send(req)
+          .timeout(const Duration(seconds: 90));
+      final res = await http.Response.fromStream(
+        streamed,
+      ).timeout(const Duration(seconds: 15));
+      _checkResponseStatus(res);
+      return _decodeBody(res);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+}
+
+class _ProgressMultipartRequest extends http.MultipartRequest {
+  final void Function(double progress)? onProgress;
+
+  _ProgressMultipartRequest(super.method, super.url, {this.onProgress});
+
+  @override
+  http.ByteStream finalize() {
+    final byteStream = super.finalize();
+    final cb = onProgress;
+    if (cb == null) return byteStream;
+
+    final total = contentLength;
+    int sent = 0;
+    return http.ByteStream(
+      byteStream.transform(
+        StreamTransformer<List<int>, List<int>>.fromHandlers(
+          handleData: (chunk, sink) {
+            sent += chunk.length;
+            if (total > 0) {
+              cb((sent / total).clamp(0.0, 1.0));
+            }
+            sink.add(chunk);
+          },
+        ),
+      ),
+    );
   }
 }

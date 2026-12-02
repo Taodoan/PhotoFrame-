@@ -56,6 +56,13 @@ extern LGFX tft;
 
 void initDisplay();
 uint8_t brightnessToPwm(uint8_t pct);
+uint8_t getEffectiveBrightness();
+void refreshBacklightNow();
+bool evaluateNightModeNow();
+void applyDisplayRotation(uint8_t rotIndex, bool redrawCurrent = true);
+bool getSyncedTimeHm(uint8_t &outHour, uint8_t &outMin);
+void drawCornerClockBadge();
+void drawOtaProgressScreen(uint8_t pct, const char *subMsg);
 void tuneST7789DeepBlack();
 void showStatus(const char *msg, uint32_t color = TFT_WHITE);
 void showNetworkSplash(const char *line1, const char *line2, uint32_t color);

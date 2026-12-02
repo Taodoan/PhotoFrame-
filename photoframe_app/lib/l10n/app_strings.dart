@@ -430,4 +430,90 @@ class AppStrings {
       isVi ? 'Lỗi xuất ảnh: $e' : 'Failed to export image: $e';
   String renderGifNoteError(Object e) =>
       isVi ? 'Lỗi ghép chữ lên GIF: $e' : 'Failed to render caption on GIF: $e';
+
+  // Phase 2: Display Rotation, NTP Night Mode & Corner Clock
+  String get displayAndNightTitle => isVi
+      ? '🖥️ MÀN HÌNH, NGỦ ĐÊM NTP & ĐỒNG HỒ'
+      : '🖥️ DISPLAY, NTP NIGHT MODE & CLOCK';
+  String get rotationLabel =>
+      isVi ? 'Xoay chiều hiển thị (vỏ khung)' : 'Screen orientation';
+  String get cornerClockToggle =>
+      isVi ? 'Hiện đồng hồ nhỏ (HH:MM) góc phải' : 'Show corner clock (HH:MM)';
+  String get nightModeToggle => isVi
+      ? '🌙 Tự hạ sáng ban đêm (Night Mode)'
+      : '🌙 Auto dim at night (Night Mode)';
+  String get nightStartLabel => isVi ? 'Bắt đầu' : 'Start';
+  String get nightEndLabel => isVi ? 'Kết thúc' : 'End';
+  String get nightBrightLabel => isVi ? 'Độ sáng ban đêm' : 'Night brightness';
+  String get saveDisplaySettingsBtn =>
+      isVi ? 'Lưu cài đặt màn hình & Ngủ đêm' : 'Save Display & Night Settings';
+  String get savedDisplaySettingsToast => isVi
+      ? '✅ Đã cập nhật màn hình & chế độ ngủ đêm!'
+      : '✅ Updated display & night mode settings!';
+  String get saveDisplaySettingsErrorPrefix =>
+      isVi ? 'Lỗi lưu cài đặt khung' : 'Save settings failed';
+  String ntpStatusText(bool synced, String timeStr, bool nightActive) {
+    if (!synced) {
+      return isVi
+          ? 'NTP: Chưa đồng bộ giờ (cần Wi-Fi Internet)'
+          : 'NTP: Waiting for Wi-Fi time sync';
+    }
+    final activeTag = nightActive ? (isVi ? ' • Đang ngủ đêm' : ' • Night active') : '';
+    return isVi
+        ? 'Giờ trên khung: $timeStr$activeTag'
+        : 'Frame time: $timeStr$activeTag';
+  }
+
+  // Phase 2: Wi-Fi OTA Firmware Update
+  String get otaSectionTitle => isVi
+      ? '🚀 CẬP NHẬT FIRMWARE QUA WI-FI (OTA)'
+      : '🚀 WI-FI OTA FIRMWARE UPDATE';
+  String otaVersionText(String ver) =>
+      isVi ? 'Phiên bản hiện tại: v$ver' : 'Current version: v$ver';
+  String get otaHint => isVi
+      ? 'Chọn file firmware.bin đã build từ máy để nạp thẳng qua Wi-Fi (không cần tháo khung cắm USB).'
+      : 'Pick a compiled firmware.bin to flash over Wi-Fi without plugging in USB.';
+  String get pickOtaBtn =>
+      isVi ? 'Chọn file .bin & Nạp OTA' : 'Pick .bin & Flash OTA';
+  String get otaAndroidOnlyMsg => isVi
+      ? 'Chọn file .bin trực tiếp hiện hỗ trợ trên Android (hoặc dùng Web Studio trên PC).'
+      : 'Direct .bin picker is available on Android (or use Web Studio on PC).';
+  String get invalidOtaBinMsg => isVi
+      ? 'File .bin không phải firmware ESP32-S2 hợp lệ (thiếu header 0xE9)!'
+      : 'Invalid ESP32-S2 firmware .bin file (missing 0xE9 header)!';
+  String get otaConfirmTitle =>
+      isVi ? 'Xác nhận nạp Firmware OTA?' : 'Flash OTA Firmware?';
+  String otaConfirmBody(String fileName, String kb) => isVi
+      ? 'Sắp nạp "$fileName" ($kb KB) vào khung ảnh qua Wi-Fi.\nĐừng tắt nguồn khung trong lúc nạp (~15 giây).'
+      : 'Flash "$fileName" ($kb KB) to the Frame over Wi-Fi.\nDo not power off during flashing (~15s).';
+  String get otaStartBtn => isVi ? 'Nạp ngay' : 'Flash Now';
+  String otaUploadingPct(int pct) =>
+      isVi ? 'Đang truyền & nạp Flash: $pct%' : 'Uploading & flashing: $pct%';
+  String get otaSuccessToast => isVi
+      ? '🚀 Nạp OTA thành công! Khung đang tự khởi động lại (~8 giây)...'
+      : '🚀 OTA flashed! Frame is rebooting (~8s)...';
+  String get otaErrorPrefix => isVi ? 'Lỗi nạp OTA' : 'OTA failed';
+
+  // Phase 2: Vietnamese Sticky Note Card
+  String get stickyThemeLabel =>
+      isVi ? 'Thiệp lời nhắn 240×240 (Đủ dấu TV)' : '240×240 Sticky Note Card';
+  String get stickyThemeYellow => isVi ? 'Vàng ấm' : 'Warm';
+  String get stickyThemePink => isVi ? 'Hồng' : 'Pink';
+  String get stickyThemeBlue => isVi ? 'Xanh' : 'Sky';
+  String get stickyThemeDark => isVi ? 'Đêm' : 'Night';
+  String get sendNoteLanBtn => isVi ? 'Gửi LAN' : 'Send LAN';
+  String get sendNoteCloudBtn => isVi ? 'Gửi từ xa' : 'Send Cloud';
+  String get sentStickyLanToast => isVi
+      ? '✨ Đã gửi thẻ lời nhắn lên khung ảnh!'
+      : '✨ Sent Sticky Note card to Frame!';
+
+  // Phase 2: Mini GIF Crop / Zoom / Framing
+  String get gifFramingLabel =>
+      isVi ? 'Căn khung & Zoom GIF' : 'GIF Framing & Zoom';
+  String get gifFrameTop => isVi ? '⬆️ Phần trên' : '⬆️ Top';
+  String get gifFrameCenter => isVi ? '🎯 Giữa' : '🎯 Center';
+  String get gifFrameBottom => isVi ? '⬇️ Phần dưới' : '⬇️ Bottom';
+  String get gifZoomLabel => isVi ? 'Zoom GIF' : 'GIF Zoom';
+  String get gifPanYLabel => isVi ? 'Dịch lên / xuống' : 'Vertical pan';
+  String get gifPanXLabel => isVi ? 'Dịch trái / phải' : 'Horizontal pan';
 }

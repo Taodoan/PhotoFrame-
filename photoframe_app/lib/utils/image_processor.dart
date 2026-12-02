@@ -180,6 +180,9 @@ class MiniAnimationBuildRequest {
   final ColorPreset preset;
   final bool deepBlack;
   final bool polaroid;
+  final double zoom; // 1.0 .. 3.0
+  final double panX; // -1.0 (trái) .. 1.0 (phải)
+  final double panY; // -1.0 (trên) .. 1.0 (dưới)
 
   const MiniAnimationBuildRequest({
     this.animatedFileBytes,
@@ -190,6 +193,9 @@ class MiniAnimationBuildRequest {
     this.preset = ColorPreset.none,
     this.deepBlack = true,
     this.polaroid = false,
+    this.zoom = 1.0,
+    this.panX = 0.0,
+    this.panY = 0.0,
   });
 }
 
@@ -445,9 +451,34 @@ img.Image _prepareSingle240Frame(
   required bool deepBlack,
   required bool polaroid,
   Uint8List? overlayRgba240,
+  double zoom = 1.0,
+  double panX = 0.0,
+  double panY = 0.0,
 }) {
   const s = 240;
   final rgbSrc = _ensureTrueRgb(rawFrame);
+  final z = zoom.clamp(1.0, 3.0);
+  final pxNorm = panX.clamp(-1.0, 1.0);
+  final pyNorm = panY.clamp(-1.0, 1.0);
+
+  ({int x, int y, int w, int h}) computeCropRect(double targetAr) {
+    final srcAr = rgbSrc.width / rgbSrc.height;
+    int baseCw, baseCh;
+    if (srcAr > targetAr) {
+      baseCh = rgbSrc.height;
+      baseCw = (baseCh * targetAr).round().clamp(1, rgbSrc.width);
+    } else {
+      baseCw = rgbSrc.width;
+      baseCh = (baseCw / targetAr).round().clamp(1, rgbSrc.height);
+    }
+    final cw = (baseCw / z).round().clamp(1, rgbSrc.width);
+    final ch = (baseCh / z).round().clamp(1, rgbSrc.height);
+    final slackX = max(0, rgbSrc.width - cw);
+    final slackY = max(0, rgbSrc.height - ch);
+    final cx = ((slackX / 2.0) * (1.0 + pxNorm)).round().clamp(0, slackX);
+    final cy = ((slackY / 2.0) * (1.0 + pyNorm)).round().clamp(0, slackY);
+    return (x: cx, y: cy, w: cw, h: ch);
+  }
 
   img.Image out;
   if (polaroid) {
@@ -455,23 +486,13 @@ img.Image _prepareSingle240Frame(
     final it = PolaroidMetrics.innerTop(s);
     final iw = PolaroidMetrics.innerRight(s) - il;
     final ih = PolaroidMetrics.innerBottom(s) - it;
-    final targetAr = iw / ih;
-    final srcAr = rgbSrc.width / rgbSrc.height;
-
-    int cw, ch;
-    if (srcAr > targetAr) {
-      ch = rgbSrc.height;
-      cw = (ch * targetAr).round().clamp(1, rgbSrc.width);
-    } else {
-      cw = rgbSrc.width;
-      ch = (cw / targetAr).round().clamp(1, rgbSrc.height);
-    }
+    final cr = computeCropRect(iw / ih);
     final cropped = img.copyCrop(
       rgbSrc,
-      x: (rgbSrc.width - cw) ~/ 2,
-      y: (rgbSrc.height - ch) ~/ 2,
-      width: cw,
-      height: ch,
+      x: cr.x,
+      y: cr.y,
+      width: cr.w,
+      height: cr.h,
     );
     final inner = _progressiveResize(cropped, iw, ih);
     applyColorPresetInPlace(inner, preset);
@@ -486,13 +507,13 @@ img.Image _prepareSingle240Frame(
       }
     }
   } else {
-    final side = min(rgbSrc.width, rgbSrc.height);
+    final cr = computeCropRect(1.0);
     final cropped = img.copyCrop(
       rgbSrc,
-      x: (rgbSrc.width - side) ~/ 2,
-      y: (rgbSrc.height - side) ~/ 2,
-      width: side,
-      height: side,
+      x: cr.x,
+      y: cr.y,
+      width: cr.w,
+      height: cr.h,
     );
     out = _progressiveResize(cropped, s, s);
     applyColorPresetInPlace(out, preset);
@@ -566,6 +587,9 @@ MiniAnimationResult _buildMiniAnimationIsolate(MiniAnimationBuildRequest req) {
           deepBlack: req.deepBlack,
           polaroid: req.polaroid,
           overlayRgba240: req.polaroid ? req.overlayRgba240 : null,
+          zoom: req.zoom,
+          panX: req.panX,
+          panY: req.panY,
         ),
       )
       .toList();

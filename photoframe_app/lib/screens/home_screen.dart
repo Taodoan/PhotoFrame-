@@ -8,6 +8,8 @@ import '../l10n/app_strings.dart';
 import '../services/frame_api.dart';
 import '../services/telegram_relay.dart';
 import '../services/wifi_connector.dart';
+import '../utils/sticky_note_renderer.dart';
+import '../widgets/device_settings_card.dart';
 import '../widgets/story_editor_card.dart';
 import 'qr_scanner_screen.dart';
 
@@ -61,8 +63,20 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _detectingChat = false;
   bool _savingRemote = false;
   bool _sendingQuickNote = false;
+  StickyNoteTheme _stickyTheme = StickyNoteTheme.warmYellow;
   String _remoteFrameStatusText = '';
   bool _studioScrollLocked = false;
+
+  // Phase 2: Display Orientation, NTP Night Mode, Corner Clock & Wi-Fi OTA
+  int _frameRotation = 0;
+  bool _clockOverlay = false;
+  bool _nightMode = false;
+  int _nightStartMin = 1380; // 23:00
+  int _nightEndMin = 390; // 06:30
+  int _nightBright = 0;
+  bool _savingDisplaySettings = false;
+  bool _otaUploading = false;
+  double _otaProgress = 0.0;
 
   @override
   void initState() {
@@ -246,6 +260,12 @@ class _HomeScreenState extends State<HomeScreen> {
         _connected = true;
         _unauthorized = false;
         _brightness = data.brightness.toDouble();
+        _frameRotation = data.rotation;
+        _clockOverlay = data.clockOverlay;
+        _nightMode = data.nightMode;
+        _nightStartMin = data.nightStartMin;
+        _nightEndMin = data.nightEndMin;
+        _nightBright = data.nightBright;
         if (_wifiSsidCtrl.text.isEmpty && data.staSsid.isNotEmpty) {
           _wifiSsidCtrl.text = data.staSsid;
         }
@@ -630,25 +650,156 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _sendQuickRemoteTextNote() async {
+  Future<void> _sendStickyNoteCard({required bool viaCloud}) async {
     final note = _quickNoteCtrl.text.trim();
     if (note.isEmpty) return;
-    await _telegram.saveLocalCredentials(
-      token: _tgTokenCtrl.text,
-      targetChatId: _tgChatIdCtrl.text,
-    );
+
+    if (viaCloud) {
+      await _telegram.saveLocalCredentials(
+        token: _tgTokenCtrl.text,
+        targetChatId: _tgChatIdCtrl.text,
+      );
+      if (!_telegram.isConfigured) {
+        _showToast(_s.configureTelegramFirst, error: true);
+        return;
+      }
+    } else if (!(_connected && !_unauthorized && _gallery != null)) {
+      _showToast(_s.disconnectedFrom(_api.host), error: true);
+      return;
+    }
+
     setState(() => _sendingQuickNote = true);
     try {
-      await _telegram.sendTextNoteRemotely(note);
-      _quickNoteCtrl.clear();
-      if (_connected && !_unauthorized) {
-        unawaited(_api.triggerRemoteCheckNow().catchError((_) {}));
+      final now = DateTime.now();
+      final hh = now.hour.toString().padLeft(2, '0');
+      final mm = now.minute.toString().padLeft(2, '0');
+      final jpegBytes = await renderStickyNoteJpeg240(
+        message: note,
+        theme: _stickyTheme,
+        footer: '💌 $hh:$mm',
+      );
+      if (viaCloud) {
+        await _telegram.sendMediaRemotely(
+          jpegBytes,
+          filename: 'sticky_note.jpg',
+        );
+        if (_connected && !_unauthorized) {
+          unawaited(_api.triggerRemoteCheckNow().catchError((_) {}));
+        }
+        _showToast(_s.sentQuickNoteToast);
+      } else {
+        await _guard(
+          () => _api.uploadPhoto(jpegBytes, filename: 'sticky_note.jpg'),
+          timeout: const Duration(seconds: 20),
+          errorPrefix: _s.uploadFailedPrefix,
+        );
+        _showToast(_s.sentStickyLanToast);
+        await _refreshGallery(includeRemoteStatus: false);
       }
-      _showToast(_s.sentQuickNoteToast);
+      _quickNoteCtrl.clear();
     } catch (e) {
       _showToast('$e', error: true);
     } finally {
       if (mounted) setState(() => _sendingQuickNote = false);
+    }
+  }
+
+  Future<void> _saveDisplayAndNight({
+    int? rotation,
+    bool? clockOverlay,
+    bool? nightMode,
+    bool showToastOnSuccess = true,
+  }) async {
+    setState(() => _savingDisplaySettings = true);
+    var ok = false;
+    await _guard(() async {
+      await _api.saveDisplayAndNightSettings(
+        rotation: rotation ?? _frameRotation,
+        clockOverlay: clockOverlay ?? _clockOverlay,
+        nightMode: nightMode ?? _nightMode,
+        nightStartMin: _nightStartMin,
+        nightEndMin: _nightEndMin,
+        nightBright: _nightBright,
+      );
+      ok = true;
+    }, errorPrefix: _s.saveDisplaySettingsErrorPrefix);
+    if (mounted) setState(() => _savingDisplaySettings = false);
+    if (ok) {
+      if (showToastOnSuccess) _showToast(_s.savedDisplaySettingsToast);
+      await _refreshGallery(includeRemoteStatus: false);
+    }
+  }
+
+  Future<void> _handlePickAndUploadOta() async {
+    if (!_wifi.isSupported) {
+      _showToast(_s.otaAndroidOnlyMsg, error: true);
+      return;
+    }
+    try {
+      final picked = await _wifi.pickFirmwareBinFile();
+      if (picked == null || !mounted) return;
+      final bytes = picked.bytes;
+      if (bytes.length < 256 || bytes[0] != 0xE9) {
+        _showToast(_s.invalidOtaBinMsg, error: true);
+        return;
+      }
+
+      final kb = (bytes.length / 1024).toStringAsFixed(0);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF131721),
+          title: Text(_s.otaConfirmTitle),
+          content: Text(_s.otaConfirmBody(picked.name, kb)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_s.otaStartBtn),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+
+      setState(() {
+        _otaUploading = true;
+        _otaProgress = 0.0;
+      });
+
+      await _guard(
+        () => _api.uploadOtaFirmware(
+          bytes,
+          filename: picked.name,
+          onProgress: (p) {
+            if (mounted && (p - _otaProgress).abs() >= 0.02 || p >= 0.99) {
+              setState(() => _otaProgress = p);
+            }
+          },
+        ),
+        timeout: const Duration(seconds: 95),
+        errorPrefix: _s.otaErrorPrefix,
+      ).then((res) {
+        if (res != null) {
+          _showToast(_s.otaSuccessToast);
+          Future<void>.delayed(
+            const Duration(seconds: 8),
+            () => _refreshGallery(),
+          );
+        }
+      });
+    } catch (e) {
+      _showToast('${_s.otaErrorPrefix}: $e', error: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _otaUploading = false;
+          _otaProgress = 0.0;
+        });
+      }
     }
   }
 
@@ -1553,36 +1704,109 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
                 const Divider(color: Colors.white10, height: 22),
-                Row(
+                Text(
+                  _s.stickyThemeLabel,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white70,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _quickNoteCtrl,
-                        decoration: InputDecoration(
-                          hintText: _s.quickNoteHint,
-                          isDense: true,
-                          border: const OutlineInputBorder(),
-                        ),
+                    (StickyNoteTheme.warmYellow, _s.stickyThemeYellow),
+                    (StickyNoteTheme.sakuraPink, _s.stickyThemePink),
+                    (StickyNoteTheme.skyBlue, _s.stickyThemeBlue),
+                    (StickyNoteTheme.midnightNeon, _s.stickyThemeDark),
+                  ].map((entry) {
+                    return ChoiceChip(
+                      label: Text(entry.$2, style: const TextStyle(fontSize: 11.5)),
+                      selected: _stickyTheme == entry.$1,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) =>
+                          setState(() => _stickyTheme = entry.$1),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _quickNoteCtrl,
+                  maxLines: 2,
+                  minLines: 1,
+                  decoration: InputDecoration(
+                    hintText: _s.quickNoteHint,
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (ready)
+                      OutlinedButton.icon(
+                        onPressed: _sendingQuickNote
+                            ? null
+                            : () => _sendStickyNoteCard(viaCloud: false),
+                        icon: const Icon(Icons.bolt, size: 17),
+                        label: Text(_s.sendNoteLanBtn),
                       ),
-                    ),
-                    const SizedBox(width: 8),
                     FilledButton.tonalIcon(
                       onPressed: _sendingQuickNote
                           ? null
-                          : _sendQuickRemoteTextNote,
+                          : () => _sendStickyNoteCard(viaCloud: true),
                       icon: _sendingQuickNote
                           ? const SizedBox(
                               width: 14,
                               height: 14,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.send_rounded, size: 17),
-                      label: Text(_s.sendNoteBtn),
+                          : const Icon(Icons.cloud_upload_outlined, size: 17),
+                      label: Text(_s.sendNoteCloudBtn),
                     ),
                   ],
                 ),
               ],
             ),
+          ),
+
+          const SizedBox(height: 12),
+
+          DeviceSettingsCard(
+            s: _s,
+            gallery: g,
+            ready: ready,
+            busy: _busy,
+            rotation: _frameRotation,
+            clockOverlay: _clockOverlay,
+            nightMode: _nightMode,
+            nightStartMin: _nightStartMin,
+            nightEndMin: _nightEndMin,
+            nightBright: _nightBright,
+            savingSettings: _savingDisplaySettings,
+            otaUploading: _otaUploading,
+            otaProgress: _otaProgress,
+            onRotationSelected: (deg) {
+              setState(() => _frameRotation = deg);
+              _saveDisplayAndNight(rotation: deg, showToastOnSuccess: false);
+            },
+            onClockOverlayChanged: (val) {
+              setState(() => _clockOverlay = val);
+              _saveDisplayAndNight(clockOverlay: val, showToastOnSuccess: false);
+            },
+            onNightModeChanged: (val) {
+              setState(() => _nightMode = val);
+              _saveDisplayAndNight(nightMode: val, showToastOnSuccess: false);
+            },
+            onNightStartChanged: (m) => setState(() => _nightStartMin = m),
+            onNightEndChanged: (m) => setState(() => _nightEndMin = m),
+            onNightBrightChanged: (b) => setState(() => _nightBright = b),
+            onSaveDisplayNight: () => _saveDisplayAndNight(),
+            onPickAndUploadOta: _handlePickAndUploadOta,
           ),
 
           const SizedBox(height: 12),

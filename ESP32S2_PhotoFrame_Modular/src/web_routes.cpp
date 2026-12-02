@@ -8,6 +8,7 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <LittleFS.h>
+#include <Update.h>
 
 static bool uploadOk = false;
 static bool uploadHasError = false;
@@ -16,6 +17,13 @@ static File uploadTempFile;
 static size_t uploadWrittenBytes = 0;
 static uint8_t uploadFirstFourBytes[4] = {0, 0, 0, 0};
 static uint8_t uploadLastTwoBytes[2] = {0, 0};
+
+static bool otaOk = false;
+static bool otaHasError = false;
+static String otaMessage = "No firmware received";
+static size_t otaTotalExpected = 0;
+static size_t otaWrittenBytes = 0;
+static uint8_t otaLastPctShown = 255;
 
 static bool hasPairedKeys() {
   return pairedKeysRaw.length() > 0;
@@ -94,6 +102,12 @@ static void handleGallery() {
   size_t usedBytes = LittleFS.usedBytes();
   staConnected = (WiFi.status() == WL_CONNECTED && !apRunning);
   String staIpStr = staConnected ? WiFi.localIP().toString() : "";
+  uint8_t hh = 0, mm = 0;
+  bool ntpSynced = getSyncedTimeHm(hh, mm);
+  char timeBuf[8] = "";
+  if (ntpSynced) {
+    snprintf(timeBuf, sizeof(timeBuf), "%02u:%02u", (unsigned)hh, (unsigned)mm);
+  }
 
   String json = "{";
   json += "\"total\":" + String(totalBytes) + ",";
@@ -102,6 +116,16 @@ static void handleGallery() {
   json += "\"slideshow\":" + String(slideshowEnabled ? "true" : "false") + ",";
   json += "\"slideSec\":" + String(slideshowSec) + ",";
   json += "\"slideRandom\":" + String(slideshowRandom ? "true" : "false") + ",";
+  json += "\"fwVersion\":\"" + String(FW_VERSION) + "\",";
+  json += "\"rotation\":" + String((int)(displayRotation % 4) * 90) + ",";
+  json += "\"nightMode\":" + String(nightModeEnabled ? "true" : "false") + ",";
+  json += "\"nightStartMin\":" + String(nightStartMin) + ",";
+  json += "\"nightEndMin\":" + String(nightEndMin) + ",";
+  json += "\"nightBright\":" + String(nightBrightPct) + ",";
+  json += "\"nightActive\":" + String(isNightDimActive ? "true" : "false") + ",";
+  json += "\"clockOverlay\":" + String(clockOverlayEnabled ? "true" : "false") + ",";
+  json += "\"ntpSynced\":" + String(ntpSynced ? "true" : "false") + ",";
+  json += "\"timeStr\":\"" + String(timeBuf) + "\",";
   json += "\"staConnected\":" + String(staConnected ? "true" : "false") + ",";
   json += "\"apSsid\":\"" + jsonEscape(apSsid) + "\",";
   json += "\"staSsid\":\"" + jsonEscape(staSsid) + "\",";
@@ -235,6 +259,65 @@ static void handleBrightness() {
     }
   }
   server.send(200, "text/plain", String(currentBrightness));
+}
+
+static void handleSettingsSave() {
+  if (!isAuthorizedRequest()) return;
+
+  bool needRedraw = false;
+  if (server.hasArg("rot")) {
+    int r = server.arg("rot").toInt();
+    uint8_t rotIdx = (r >= 90) ? (uint8_t)((r / 90) % 4) : (uint8_t)(constrain(r, 0, 3));
+    if (rotIdx != displayRotation) {
+      displayRotation = rotIdx;
+      prefs.putUChar("rot", displayRotation);
+      applyDisplayRotation(displayRotation, false);
+      needRedraw = true;
+    }
+  }
+  if (server.hasArg("night")) {
+    nightModeEnabled = (server.arg("night") == "1");
+    prefs.putBool("night_en", nightModeEnabled);
+  }
+  if (server.hasArg("nightStartMin")) {
+    nightStartMin = (uint16_t)constrain(server.arg("nightStartMin").toInt(), 0, 1439);
+    prefs.putUShort("night_sm", nightStartMin);
+  }
+  if (server.hasArg("nightEndMin")) {
+    nightEndMin = (uint16_t)constrain(server.arg("nightEndMin").toInt(), 0, 1439);
+    prefs.putUShort("night_em", nightEndMin);
+  }
+  if (server.hasArg("nightBright")) {
+    nightBrightPct = (uint8_t)constrain(server.arg("nightBright").toInt(), 0, 30);
+    prefs.putUChar("night_br", nightBrightPct);
+  }
+  if (server.hasArg("clock")) {
+    bool wantClock = (server.arg("clock") == "1");
+    if (wantClock != clockOverlayEnabled) {
+      clockOverlayEnabled = wantClock;
+      prefs.putBool("clk_ovl", clockOverlayEnabled);
+      if (clockOverlayEnabled) {
+        if (!isAnimationPlaying()) drawCornerClockBadge();
+      } else {
+        needRedraw = true;
+      }
+    }
+  }
+
+  evaluateNightModeNow();
+  refreshBacklightNow();
+
+  if (needRedraw && bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+    pendingDisplayFile = activeFile;
+    if (!activeFile.isEmpty()) {
+      triggerDisplayNow = true;
+    } else {
+      showStatus("Frame Ready", TFT_GREEN);
+    }
+  }
+
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
 static void handleSlideshow() {
@@ -627,6 +710,116 @@ static void handleUpload() {
   }
 }
 
+static void restoreScreenAfterOtaError() {
+  if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
+    pendingDisplayFile = activeFile;
+    triggerDisplayNow = true;
+  } else {
+    showStatus("Frame Ready", TFT_GREEN);
+  }
+}
+
+static void handleOtaUpload() {
+  HTTPUpload &upload = server.upload();
+
+  if (upload.status == UPLOAD_FILE_START) {
+    otaOk = false;
+    otaHasError = false;
+    otaMessage = "OTA update failed";
+    otaWrittenBytes = 0;
+    otaLastPctShown = 255;
+
+    if (hasPairedKeys()) {
+      String k = server.hasHeader("X-Frame-Key") ? server.header("X-Frame-Key") : server.arg("key");
+      k.trim();
+      if (!isKeyValid(k)) {
+        otaHasError = true;
+        otaMessage = "Unauthorized: Pair via QR first";
+        return;
+      }
+    }
+
+    if (isRemoteBusy) {
+      otaHasError = true;
+      otaMessage = "Khung đang đồng bộ từ xa, vui lòng thử lại sau vài giây!";
+      return;
+    }
+
+    long cl = server.hasHeader("Content-Length") ? server.header("Content-Length").toInt() : 0;
+    if (cl > (long)(MAX_OTA_SIZE + 8192)) {
+      otaHasError = true;
+      otaMessage = "File firmware vượt quá kích thước phân vùng OTA (1.25 MB)!";
+      return;
+    }
+    otaTotalExpected = (cl > 256) ? (size_t)cl : MAX_OTA_SIZE;
+    stopAnimationPlayback();
+    drawOtaProgressScreen(0, "Starting OTA...");
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (otaHasError || upload.currentSize == 0) return;
+
+    if (otaWrittenBytes == 0) {
+      if (upload.buf[0] != 0xE9) {
+        otaHasError = true;
+        otaMessage = "File .bin không phải firmware ESP32-S2 hợp lệ (sai header 0xE9)!";
+        restoreScreenAfterOtaError();
+        return;
+      }
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+        otaHasError = true;
+        otaMessage = "Không thể khởi tạo phân vùng Update Flash!";
+        restoreScreenAfterOtaError();
+        return;
+      }
+    }
+
+    if (otaWrittenBytes + upload.currentSize > MAX_OTA_SIZE) {
+      Update.abort();
+      otaHasError = true;
+      otaMessage = "Firmware quá lớn vượt giới hạn 1.25 MB!";
+      restoreScreenAfterOtaError();
+      return;
+    }
+
+    size_t w = Update.write(upload.buf, upload.currentSize);
+    if (w != upload.currentSize) {
+      Update.abort();
+      otaHasError = true;
+      otaMessage = "Lỗi ghi Flash OTA!";
+      restoreScreenAfterOtaError();
+      return;
+    }
+    otaWrittenBytes += w;
+
+    uint8_t pct = (uint8_t)min(99UL, (unsigned long)((otaWrittenBytes * 100UL) / max((size_t)1024, otaTotalExpected)));
+    if (otaLastPctShown == 255 || pct >= otaLastPctShown + 4) {
+      otaLastPctShown = pct;
+      drawOtaProgressScreen(pct, "Flashing firmware...");
+    }
+  } else if (upload.status == UPLOAD_FILE_END) {
+    if (!otaHasError) {
+      if (otaWrittenBytes < 1024) {
+        Update.abort();
+        otaHasError = true;
+        otaMessage = "File firmware quá nhỏ hoặc rỗng!";
+        restoreScreenAfterOtaError();
+      } else if (Update.end(true)) {
+        otaOk = true;
+        otaMessage = "Cập nhật OTA thành công! Khung đang khởi động lại...";
+        drawOtaProgressScreen(100, "Success! Rebooting...");
+      } else {
+        otaHasError = true;
+        otaMessage = "Xác thực OTA thất bại (Update error #" + String(Update.getError()) + ")";
+        restoreScreenAfterOtaError();
+      }
+    }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    otaHasError = true;
+    otaMessage = "Cập nhật OTA bị hủy giữa chừng";
+    restoreScreenAfterOtaError();
+  }
+}
+
 void setupWebRoutes() {
   const char *headerKeys[] = {"X-Frame-Key", "Content-Length"};
   server.collectHeaders(headerKeys, 2);
@@ -657,6 +850,18 @@ void setupWebRoutes() {
   server.on("/api/remote", HTTP_GET, handleRemoteGet);
   server.on("/api/remote/save", HTTP_POST, handleRemoteSave);
   server.on("/api/remote/check", HTTP_POST, handleRemoteCheck);
+  server.on("/api/settings", HTTP_POST, handleSettingsSave);
+  server.on("/api/ota", HTTP_POST, []() {
+    int code = otaOk ? 200 : (otaMessage.startsWith("Unauthorized") ? 401 : (otaMessage.startsWith("Khung đang đồng bộ") ? 503 : 400));
+    server.sendHeader("Connection", "close");
+    server.send(code, "text/plain; charset=utf-8", otaMessage);
+    if (otaOk) {
+      pendingRebootAt = millis() + 900;
+    }
+    otaOk = false;
+    otaHasError = false;
+    otaMessage = "No firmware received";
+  }, handleOtaUpload);
 
 #if PORTAL_FAKE_INTERNET
   server.on("/generate_204", HTTP_ANY, sendProbe204);

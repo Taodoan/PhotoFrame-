@@ -58,4 +58,16 @@ class WifiConnector {
       await _channel.invokeMethod<bool>('unbindAp');
     } catch (_) {}
   }
+
+  Future<({String name, Uint8List bytes})?> pickFirmwareBinFile() async {
+    if (!isSupported) return null;
+    final res = await _channel.invokeMapMethod<String, dynamic>('pickBinFile');
+    if (res == null) return null;
+    final name = (res['name'] ?? 'firmware.bin').toString();
+    final raw = res['bytes'];
+    if (raw is Uint8List) {
+      return (name: name, bytes: raw);
+    }
+    return null;
+  }
 }

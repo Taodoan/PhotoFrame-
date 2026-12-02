@@ -47,6 +47,148 @@ static bool hasConfiguredChatIds(const String &rawList) {
   return false;
 }
 
+static String urlEncodeSimple(const String &s) {
+  String out = "";
+  const char *hex = "0123456789ABCDEF";
+  for (size_t i = 0; i < s.length(); ++i) {
+    uint8_t c = (uint8_t)s[i];
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += (char)c;
+    } else if (c == ' ') {
+      out += '+';
+    } else {
+      out += '%';
+      out += hex[(c >> 4) & 0x0F];
+      out += hex[c & 0x0F];
+    }
+  }
+  return out;
+}
+
+static void httpsSendTelegramReply(int64_t chatId, const String &text) {
+  if (chatId == 0 || tgBotToken.length() < 15 || text.isEmpty()) return;
+  if (!ensureHeapForTls()) return;
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(4);
+  if (!client.connect("api.telegram.org", 443)) return;
+
+  String path = "/bot" + tgBotToken + "/sendMessage?chat_id=" +
+                String((long long)chatId) + "&text=" + urlEncodeSimple(text);
+  client.print(String("GET ") + path +
+               " HTTP/1.0\r\nHost: api.telegram.org\r\nConnection: close\r\n\r\n");
+  uint32_t t0 = millis();
+  while ((client.connected() || client.available()) && (millis() - t0 < 2500)) {
+    while (client.available()) client.read();
+    remoteCooperativeYield();
+  }
+  client.stop();
+}
+
+static String handleTelegramBotCommand(const String &cmdLine) {
+  String cmd = cmdLine;
+  cmd.trim();
+  String lower = cmd;
+  lower.toLowerCase();
+
+  if (lower == "/start" || lower == "/help") {
+    return "PhotoFrame v" + String(FW_VERSION) + ":\n"
+           "/status - Trang thai khung\n"
+           "/bright <0-100> - Do sang\n"
+           "/slide on|off - Trinh chieu\n"
+           "/rot <0|90|180|270> - Xoay man\n"
+           "/night on|off - Ngu dem NTP";
+  }
+
+  if (lower == "/status") {
+    std::vector<String> photos = listPhotos();
+    size_t freeKb = getFreeStorageBytes() / 1024;
+    String ip = WiFi.localIP().toString();
+    uint8_t hh = 0, mm = 0;
+    String timeStr = "chua dong bo";
+    if (getSyncedTimeHm(hh, mm)) {
+      char tb[8];
+      snprintf(tb, sizeof(tb), "%02u:%02u", (unsigned)hh, (unsigned)mm);
+      timeStr = String(tb);
+    }
+    return "PhotoFrame v" + String(FW_VERSION) + "\n"
+           "Wi-Fi: " + staSsid + " (" + ip + ")\n"
+           "Anh: " + String(photos.size()) + " | Trong: " + String(freeKb) + " KB\n"
+           "Do sang: " + String(currentBrightness) + "% | Xoay: " + String((int)(displayRotation % 4) * 90) + " deg\n"
+           "Slide: " + String(slideshowEnabled ? "ON" : "OFF") +
+           " | Ngu dem: " + String(nightModeEnabled ? "ON" : "OFF") +
+           " | Gio: " + timeStr;
+  }
+
+  if (lower.startsWith("/bright")) {
+    String arg = cmd.substring(7);
+    arg.trim();
+    if (arg.isEmpty()) return "Cu phap: /bright <0-100>";
+    int val = constrain(arg.toInt(), 0, 100);
+    currentBrightness = (uint8_t)val;
+    prefs.putUChar("bright", currentBrightness);
+#if TFT_BL_PIN >= 0
+    tft.setBrightness(brightnessToPwm(currentBrightness));
+#endif
+    return "Da dat do sang: " + String(currentBrightness) + "%";
+  }
+
+  if (lower.startsWith("/slide")) {
+    String arg = lower.substring(6);
+    arg.trim();
+    if (arg == "on" || arg == "1") {
+      if (listPhotos().size() < 2) {
+        return "Can it nhat 2 anh de bat Slideshow!";
+      }
+      slideshowEnabled = true;
+      prefs.putBool("slide", true);
+      lastSlideshowAt = millis();
+      return "Slideshow: ON";
+    }
+    if (arg == "off" || arg == "0") {
+      slideshowEnabled = false;
+      prefs.putBool("slide", false);
+      return "Slideshow: OFF";
+    }
+    return "Cu phap: /slide on | off";
+  }
+
+  if (lower.startsWith("/rot")) {
+    String arg = cmd.substring(4);
+    arg.trim();
+    if (arg.isEmpty()) return "Cu phap: /rot <0|90|180|270>";
+    int r = arg.toInt();
+    uint8_t rotIdx = (r >= 90) ? (uint8_t)((r / 90) % 4) : (uint8_t)constrain(r, 0, 3);
+    displayRotation = rotIdx;
+    prefs.putUChar("rot", displayRotation);
+    applyDisplayRotation(displayRotation, true);
+    return "Da xoay man hinh: " + String((int)(displayRotation % 4) * 90) + " deg";
+  }
+
+  if (lower.startsWith("/night")) {
+    String arg = lower.substring(6);
+    arg.trim();
+    if (arg == "on" || arg == "1") {
+      nightModeEnabled = true;
+      prefs.putBool("night_en", true);
+      evaluateNightModeNow();
+      refreshBacklightNow();
+      return "Ngu dem NTP: ON";
+    }
+    if (arg == "off" || arg == "0") {
+      nightModeEnabled = false;
+      prefs.putBool("night_en", false);
+      evaluateNightModeNow();
+      refreshBacklightNow();
+      return "Ngu dem NTP: OFF";
+    }
+    return "Cu phap: /night on | off";
+  }
+
+  return "";
+}
+
 static bool isChatIdAllowed(int64_t msgChatId, const String &rawList) {
   if (msgChatId == 0 || !hasConfiguredChatIds(rawList)) return false;
   String target = String((long long)msgChatId);
@@ -644,8 +786,18 @@ bool checkTelegramUpdatesNow() {
     return false;
   }
 
-  // 2. Nếu chỉ gửi tin nhắn chữ (lời nhắn từ xa) -> gắn lời nhắn lên bức ảnh đang chiếu
+  // 2. Nếu là lệnh điều khiển Telegram (/status, /bright, /slide, /rot, /night) hoặc lời nhắn chữ
   String rawText = extractJsonString(body, "text");
+  if (!rawText.isEmpty() && rawText.startsWith("/")) {
+    String reply = handleTelegramBotCommand(rawText);
+    commitTelegramOffset(updId);
+    if (!reply.isEmpty()) {
+      httpsSendTelegramReply(msgChatId, reply);
+      remoteLastStatus = "Da xu ly lenh: " + rawText;
+    }
+    isRemoteBusy = false;
+    return true;
+  }
   if (!rawText.isEmpty() && !rawText.startsWith("/")) {
     String cleanMsg = foldViToAscii(rawText);
     if (!cleanMsg.isEmpty() && !activeFile.isEmpty()) {

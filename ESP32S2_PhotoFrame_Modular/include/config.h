@@ -33,3 +33,8 @@
 #define QR_TIMEOUT_MS      90000
 #define MAX_PIN_ATTEMPTS   5
 #define MAX_PAIRED_DEVICES 10
+
+// ---------------- PHASE 2: OTA, NTP NIGHT MODE & CLOCK ----------------
+#define FW_VERSION         "2.2.0"
+#define NTP_GMT_OFFSET_SEC (7L * 3600L)
+#define MAX_OTA_SIZE       1310720UL

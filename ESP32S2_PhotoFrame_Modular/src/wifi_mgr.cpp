@@ -127,6 +127,9 @@ bool connectHomeWiFi(uint32_t timeoutMs) {
       Serial.printf("[mDNS] San sang tai: http://%s.local\n", MDNS_HOSTNAME);
     }
 
+    // Đồng bộ giờ mạng NTP không chặn (phục vụ Ngủ đêm & Đồng hồ góc màn hình)
+    configTime(NTP_GMT_OFFSET_SEC, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+
     String subLine = String(MDNS_HOSTNAME) + ".local";
     showNetworkSplash(staIP.toString().c_str(), subLine.c_str(), TFT_GREEN);
     delay(3500);

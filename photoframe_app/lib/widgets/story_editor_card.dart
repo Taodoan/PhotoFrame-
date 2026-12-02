@@ -263,6 +263,9 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
   int _gifMaxFrames = 10;
   int _gifDelayMs = 110;
   int _gifPlayIdx = 0;
+  double _gifZoom = 1.0;
+  double _gifPanX = 0.0;
+  double _gifPanY = 0.0;
   bool _buildingGif = false;
   bool _draggingGifOverlay = false;
   Timer? _gifTimer;
@@ -581,6 +584,9 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
       setState(() {
         _rawGifSourceBytes = bytes;
         _rawMultiPhotoBytes = null;
+        _gifZoom = 1.0;
+        _gifPanX = 0.0;
+        _gifPanY = 0.0;
       });
       await _rebuildMiniGif();
     } catch (e) {
@@ -607,6 +613,9 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
       setState(() {
         _rawMultiPhotoBytes = list;
         _rawGifSourceBytes = null;
+        _gifZoom = 1.0;
+        _gifPanX = 0.0;
+        _gifPanY = 0.0;
       });
       await _rebuildMiniGif();
     } catch (e) {
@@ -627,6 +636,9 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
           preset: _colorPreset,
           deepBlack: _deepBlack,
           polaroid: _gifPolaroid,
+          zoom: _gifZoom,
+          panX: _gifPanX,
+          panY: _gifPanY,
         ),
       );
       if (!mounted) return;
@@ -1351,6 +1363,9 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
               preset: _colorPreset,
               deepBlack: _deepBlack,
               polaroid: true,
+              zoom: _gifZoom,
+              panX: _gifPanX,
+              panY: _gifPanY,
             ),
           );
           pfa = built.pfaBytes;
@@ -2274,6 +2289,101 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
         ),
         const SizedBox(height: 10),
         _buildFilterPresetChips(s, triggerGifRebuild: true),
+
+        const SizedBox(height: 12),
+        Text(
+          s.gifFramingLabel,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Colors.white70,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: Text(s.gifFrameTop, style: const TextStyle(fontSize: 11.5)),
+              selected: _gifPanY <= -0.7,
+              visualDensity: VisualDensity.compact,
+              onSelected: busy
+                  ? null
+                  : (_) {
+                      setState(() => _gifPanY = -0.85);
+                      _rebuildMiniGif();
+                    },
+            ),
+            ChoiceChip(
+              label: Text(
+                s.gifFrameCenter,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              selected: _gifPanY.abs() < 0.25 && _gifPanX.abs() < 0.25,
+              visualDensity: VisualDensity.compact,
+              onSelected: busy
+                  ? null
+                  : (_) {
+                      setState(() {
+                        _gifPanX = 0.0;
+                        _gifPanY = 0.0;
+                      });
+                      _rebuildMiniGif();
+                    },
+            ),
+            ChoiceChip(
+              label: Text(
+                s.gifFrameBottom,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              selected: _gifPanY >= 0.7,
+              visualDensity: VisualDensity.compact,
+              onSelected: busy
+                  ? null
+                  : (_) {
+                      setState(() => _gifPanY = 0.85);
+                      _rebuildMiniGif();
+                    },
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '${s.gifZoomLabel}: ${_gifZoom.toStringAsFixed(2)}×',
+          style: const TextStyle(fontSize: 12, color: Colors.white70),
+        ),
+        Slider(
+          value: _gifZoom.clamp(1.0, 2.5),
+          min: 1.0,
+          max: 2.5,
+          onChanged: busy ? null : (v) => setState(() => _gifZoom = v),
+          onChangeEnd: busy ? null : (_) => _rebuildMiniGif(),
+        ),
+        Text(
+          '${s.gifPanYLabel}: ${(_gifPanY * 100).round()}%',
+          style: const TextStyle(fontSize: 12, color: Colors.white70),
+        ),
+        Slider(
+          value: _gifPanY.clamp(-1.0, 1.0),
+          min: -1.0,
+          max: 1.0,
+          onChanged: busy ? null : (v) => setState(() => _gifPanY = v),
+          onChangeEnd: busy ? null : (_) => _rebuildMiniGif(),
+        ),
+        if (_gifZoom > 1.02) ...[
+          Text(
+            '${s.gifPanXLabel}: ${(_gifPanX * 100).round()}%',
+            style: const TextStyle(fontSize: 12, color: Colors.white70),
+          ),
+          Slider(
+            value: _gifPanX.clamp(-1.0, 1.0),
+            min: -1.0,
+            max: 1.0,
+            onChanged: busy ? null : (v) => setState(() => _gifPanX = v),
+            onChangeEnd: busy ? null : (_) => _rebuildMiniGif(),
+          ),
+        ],
 
         // Đúng yêu cầu: Chỉ khi bật khung Polaroid ở chế độ GIF mới hiện bộ công cụ viết chữ / ký tên!
         if (_gifPolaroid) ...[

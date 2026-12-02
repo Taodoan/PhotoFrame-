@@ -118,6 +118,8 @@ void main() {
       await tester.tap(find.text('🎞️ Ảnh động (GIF)'));
       await tester.pumpAndSettle();
       expect(find.text('Chọn ảnh GIF / WebP'), findsOneWidget);
+      expect(find.text('Căn khung & Zoom GIF'), findsOneWidget);
+      expect(find.text('⬆️ Phần trên'), findsOneWidget);
       expect(find.text('✍️ Chữ & Ký tên trên khung Polaroid'), findsNothing);
 
       // Bật Viền Polaroid cho GIF -> hiện ngay bộ công cụ gõ chữ & viết tay riêng cho GIF Polaroid
@@ -127,13 +129,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('✍️ Chữ & Ký tên trên khung Polaroid'), findsOneWidget);
 
-      // 4. Chuyển qua tab Thiết bị -> kiểm tra mục Gửi từ xa qua Telegram Bot
+      // 4. Chuyển qua tab Thiết bị -> kiểm tra mục Gửi từ xa, Thiệp Sticky Note TV, Màn hình/Ngủ đêm & OTA
       await tester.tap(find.text('Thiết bị'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('🔍 Tự lấy Chat ID'));
       await tester.pumpAndSettle();
       expect(find.text('🔍 Tự lấy Chat ID'), findsOneWidget);
       expect(find.text('Đồng bộ lên Khung'), findsOneWidget);
+      expect(find.text('Vàng ấm'), findsOneWidget);
+      await tester.ensureVisible(find.text('Chọn file .bin & Nạp OTA'));
+      await tester.pumpAndSettle();
+      expect(find.text('90°'), findsOneWidget);
+      expect(find.text('Chọn file .bin & Nạp OTA'), findsOneWidget);
     },
   );
 }

@@ -5,6 +5,7 @@
 #include "wifi_mgr.h"
 #include <WiFi.h>
 #include <math.h>
+#include <time.h>
 #include <vector>
 
 LGFX tft;
@@ -86,8 +87,11 @@ static bool drawSinglePfaFrame(File &f, const AnimFrameDesc &desc) {
   if (!f.seek(desc.offset)) return false;
   if (f.read(animFrameBuf.data(), desc.size) != desc.size) return false;
   bool ok = tft.drawJpg(animFrameBuf.data(), desc.size, 0, 0);
-  if (ok && !animCaption.isEmpty()) {
-    drawCaptionBanner(animCaption);
+  if (ok) {
+    if (!animCaption.isEmpty()) {
+      drawCaptionBanner(animCaption);
+    }
+    drawCornerClockBadge();
   }
   return ok;
 }
@@ -166,6 +170,7 @@ bool isAnimationPlaying() {
 
 void tickAnimation() {
   if (animFrameCount < 2 || animActivePath.isEmpty()) return;
+  if (isNightDimActive && nightBrightPct == 0) return;
   uint32_t now = millis();
   if (now - animLastTick < animFrames[animCurIndex].delayMs) return;
 
@@ -183,15 +188,136 @@ void tickAnimation() {
   }
 }
 
+uint8_t getEffectiveBrightness() {
+  if (qrMode != QR_NONE || bootMenuState != MENU_NONE) {
+    return currentBrightness < 40 ? 40 : currentBrightness;
+  }
+  if (isNightDimActive) {
+    return nightBrightPct;
+  }
+  return currentBrightness;
+}
+
+void refreshBacklightNow() {
+#if TFT_BL_PIN >= 0
+  tft.setBrightness(brightnessToPwm(getEffectiveBrightness()));
+#endif
+}
+
+bool evaluateNightModeNow() {
+  bool wantNight = false;
+  if (nightModeEnabled) {
+    uint8_t hh = 0, mm = 0;
+    if (getSyncedTimeHm(hh, mm)) {
+      uint16_t curMin = (uint16_t)hh * 60U + mm;
+      if (nightStartMin < nightEndMin) {
+        wantNight = (curMin >= nightStartMin && curMin < nightEndMin);
+      } else if (nightStartMin > nightEndMin) {
+        wantNight = (curMin >= nightStartMin || curMin < nightEndMin);
+      }
+    }
+  }
+  bool changed = (wantNight != isNightDimActive);
+  isNightDimActive = wantNight;
+  return changed;
+}
+
+void applyDisplayRotation(uint8_t rotIndex, bool redrawCurrent) {
+  displayRotation = rotIndex % 4;
+  tft.setRotation(displayRotation);
+  if (redrawCurrent && bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+    if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
+      renderPhoto(activeFile, false, false);
+    } else {
+      showStatus("Frame Ready", TFT_GREEN);
+    }
+  }
+}
+
+bool getSyncedTimeHm(uint8_t &outHour, uint8_t &outMin) {
+  time_t now = time(nullptr);
+  if (now < 1700000000) return false;
+  struct tm ti;
+  localtime_r(&now, &ti);
+  outHour = (uint8_t)ti.tm_hour;
+  outMin = (uint8_t)ti.tm_min;
+  return true;
+}
+
+void drawCornerClockBadge() {
+  if (!clockOverlayEnabled) return;
+  uint8_t hh = 0, mm = 0;
+  if (!getSyncedTimeHm(hh, mm)) return;
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%02u:%02u", (unsigned)hh, (unsigned)mm);
+
+  tft.startWrite();
+  tft.fillRoundRect(184, 6, 50, 18, 5, TFT_BLACK);
+  tft.drawRoundRect(184, 6, 50, 18, 5, 0x39E7);
+  tft.setFont(&fonts::Font2);
+  tft.setTextSize(1);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(buf, 209, 15);
+  tft.endWrite();
+}
+
+void drawOtaProgressScreen(uint8_t pct, const char *subMsg) {
+  if (pct > 100) pct = 100;
+  static bool headerDrawn = false;
+  if (pct == 0 || !headerDrawn) {
+    stopAnimationState();
+    tft.fillScreen(TFT_BLACK);
+#if TFT_BL_PIN >= 0
+    tft.setBrightness(brightnessToPwm(currentBrightness < 45 ? 45 : currentBrightness));
+#endif
+    tft.setFont(&fonts::Font2);
+    tft.setTextSize(1);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(TFT_CYAN);
+    tft.drawString("OTA Firmware Update", 120, 48);
+    headerDrawn = true;
+  }
+
+  tft.startWrite();
+  tft.fillRect(10, 92, 220, 26, TFT_BLACK);
+  tft.setFont(&fonts::Font2);
+  tft.setTextSize(1);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(subMsg ? subMsg : "Updating...", 120, 105);
+
+  const int bx = 26;
+  const int by = 134;
+  const int bw = 188;
+  const int bh = 16;
+  const int fillW = ((bw - 4) * pct) / 100;
+  tft.fillRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 7, TFT_BLACK);
+  tft.drawRoundRect(bx, by, bw, bh, 8, pct >= 100 ? TFT_GREEN : TFT_CYAN);
+  if (fillW > 0) {
+    int r = (fillW < (bh - 4)) ? (fillW / 2) : 6;
+    tft.fillRoundRect(bx + 2, by + 2, fillW, bh - 4, r, pct >= 100 ? TFT_GREEN : TFT_CYAN);
+  }
+
+  char pbuf[10];
+  snprintf(pbuf, sizeof(pbuf), "%u%%", (unsigned)pct);
+  tft.fillRect(70, 162, 100, 22, TFT_BLACK);
+  tft.setTextColor(pct >= 100 ? TFT_GREEN : TFT_YELLOW);
+  tft.drawString(pbuf, 120, 173);
+  tft.endWrite();
+
+  if (pct >= 100) {
+    headerDrawn = false;
+  }
+}
+
 void initDisplay() {
   tft.begin();
-  tft.setRotation(0);
+  tft.setRotation(displayRotation % 4);
   tft.setFont(&fonts::Font2);
   tft.setTextSize(1);
   tuneST7789DeepBlack();
-#if TFT_BL_PIN >= 0
-  tft.setBrightness(brightnessToPwm(currentBrightness));
-#endif
+  refreshBacklightNow();
   showStatus("Booting...", TFT_CYAN);
 }
 
@@ -242,7 +368,7 @@ bool renderPhoto(const String &path, bool showLoading, bool useFade) {
     delay(50);
   }
 
-  uint8_t targetDuty = brightnessToPwm(currentBrightness);
+  uint8_t targetDuty = brightnessToPwm(getEffectiveBrightness());
 
 #if TFT_BL_PIN >= 0
   if (useFade && !showLoading && targetDuty > 0) {
@@ -269,6 +395,7 @@ bool renderPhoto(const String &path, bool showLoading, bool useFade) {
       if (!note.isEmpty()) {
         drawCaptionBanner(note);
       }
+      drawCornerClockBadge();
     }
   }
   if (!ok) showStatus("Image Error", TFT_RED);
@@ -321,6 +448,7 @@ void drawBootHoldProgress(uint8_t percent, bool isDanger, bool resetTrack) {
 
 void drawBootMenuScreen() {
   stopAnimationState();
+  refreshBacklightNow();
   tft.fillScreen(TFT_BLACK);
   tft.setFont(&fonts::Font2);
   tft.setTextSize(1);
@@ -362,6 +490,7 @@ void drawAppPairQrScreen() {
   bootMenuState = MENU_NONE;
   qrMode = QR_APP_PAIR;
   qrShownAt = millis();
+  refreshBacklightNow();
 
   char pinBuf[7];
   snprintf(pinBuf, sizeof(pinBuf), "%06u", (unsigned)(esp_random() % 1000000));
@@ -413,6 +542,7 @@ void closeQrAndRestore() {
   if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
     renderPhoto(activeFile, false, true);
   } else {
+    refreshBacklightNow();
     showStatus("Frame Ready", TFT_GREEN);
   }
 }

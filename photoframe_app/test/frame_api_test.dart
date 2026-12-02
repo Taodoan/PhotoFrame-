@@ -108,6 +108,91 @@ void main() {
         expect(msg, expected);
       },
     );
+
+    test('parses Phase 2 gallery fields and posts /api/settings + validates & uploads /api/ota', () async {
+      SharedPreferences.setMockInitialValues({'pf_frame_host': '192.168.1.50'});
+      String? postedRot;
+      String? postedNight;
+      bool otaHit = false;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/gallery') {
+          return http.Response(
+            jsonEncode({
+              'total': 1500000,
+              'used': 50000,
+              'brightness': 80,
+              'slideshow': false,
+              'slideSec': 5,
+              'slideRandom': false,
+              'fwVersion': '2.2.0',
+              'rotation': 180,
+              'nightMode': true,
+              'nightStartMin': 1380,
+              'nightEndMin': 390,
+              'nightBright': 5,
+              'nightActive': true,
+              'clockOverlay': true,
+              'ntpSynced': true,
+              'timeStr': '23:15',
+              'staConnected': true,
+              'apSsid': 'Frame_1234',
+              'staSsid': 'MyHome',
+              'staIp': '192.168.1.50',
+              'items': [],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/settings') {
+          postedRot = req.bodyFields['rot'];
+          postedNight = req.bodyFields['night'];
+          return http.Response('{"status":"ok"}', 200);
+        }
+        if (req.url.path == '/api/ota') {
+          otaHit = true;
+          return http.Response.bytes(
+            utf8.encode('Cập nhật OTA thành công!'),
+            200,
+            headers: {'content-type': 'text/plain; charset=utf-8'},
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final api = FrameApiService(client: client);
+      await api.init();
+
+      final g = await api.fetchGallery();
+      expect(g.fwVersion, '2.2.0');
+      expect(g.rotation, 180);
+      expect(g.nightMode, isTrue);
+      expect(g.nightBright, 5);
+      expect(g.clockOverlay, isTrue);
+      expect(g.ntpSynced, isTrue);
+      expect(g.timeStr, '23:15');
+
+      await api.saveDisplayAndNightSettings(rotation: 90, nightMode: true);
+      expect(postedRot, '90');
+      expect(postedNight, '1');
+
+      // Từ chối file .bin không có header 0xE9
+      await expectLater(
+        api.uploadOtaFirmware(Uint8List(512)),
+        throwsA(isA<FrameApiException>()),
+      );
+
+      // Cho phép file .bin có header 0xE9 hợp lệ
+      final fakeFw = Uint8List(512)..[0] = 0xE9;
+      double? lastProg;
+      final otaMsg = await api.uploadOtaFirmware(
+        fakeFw,
+        onProgress: (p) => lastProg = p,
+      );
+      expect(otaHit, isTrue);
+      expect(lastProg, 1.0);
+      expect(otaMsg, 'Cập nhật OTA thành công!');
+    });
   });
 
   group('TelegramRelayService', () {

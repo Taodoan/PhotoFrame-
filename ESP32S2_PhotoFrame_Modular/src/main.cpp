@@ -66,6 +66,41 @@ int64_t tgUpdateOffset = 0;
 volatile bool triggerRemotePollNow = false;
 String remoteLastStatus = "Chua kiem tra";
 
+uint8_t displayRotation = 0;
+bool nightModeEnabled = false;
+uint16_t nightStartMin = 1380;
+uint16_t nightEndMin = 390;
+uint8_t nightBrightPct = 0;
+bool isNightDimActive = false;
+bool clockOverlayEnabled = false;
+uint32_t pendingRebootAt = 0;
+
+static uint32_t lastNightCheckAt = 0;
+static uint8_t lastClockBadgeMin = 255;
+
+static void tickNightModeAndClock() {
+  uint32_t now = millis();
+  if (now - lastNightCheckAt < 2000UL) return;
+  lastNightCheckAt = now;
+
+  if (evaluateNightModeNow()) {
+    refreshBacklightNow();
+    if (!isNightDimActive && clockOverlayEnabled &&
+        bootMenuState == MENU_NONE && qrMode == QR_NONE && !isAnimationPlaying()) {
+      drawCornerClockBadge();
+    }
+  }
+
+  if (clockOverlayEnabled && !isNightDimActive &&
+      bootMenuState == MENU_NONE && qrMode == QR_NONE && !isAnimationPlaying()) {
+    uint8_t hh = 0, mm = 0;
+    if (getSyncedTimeHm(hh, mm) && mm != lastClockBadgeMin) {
+      lastClockBadgeMin = mm;
+      drawCornerClockBadge();
+    }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(100);
@@ -89,6 +124,15 @@ void setup() {
   tgChatId = prefs.getString("tg_chat", "");
   tgUpdateOffset = prefs.getLong64("tg_offset", 0);
   bool savedSlide = prefs.getBool("slide", false);
+  displayRotation = prefs.getUChar("rot", 0) % 4;
+  nightModeEnabled = prefs.getBool("night_en", false);
+  nightStartMin = prefs.getUShort("night_sm", 1380);
+  if (nightStartMin >= 1440) nightStartMin = 1380;
+  nightEndMin = prefs.getUShort("night_em", 390);
+  if (nightEndMin >= 1440) nightEndMin = 390;
+  nightBrightPct = prefs.getUChar("night_br", 0);
+  if (nightBrightPct > 30) nightBrightPct = 30;
+  clockOverlayEnabled = prefs.getBool("clk_ovl", false);
   if (apSsid.isEmpty() || apPass.length() < 8) {
     generateRandomAP(true);
   }
@@ -190,8 +234,15 @@ void loop() {
   }
 
   if (bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+    tickNightModeAndClock();
     tickAnimation();
     tickRemoteSync();
+  }
+
+  if (pendingRebootAt > 0 && (int32_t)(millis() - pendingRebootAt) >= 0) {
+    pendingRebootAt = 0;
+    delay(80);
+    ESP.restart();
   }
 
   if (bootMenuState == MENU_NONE && qrMode == QR_NONE && slideshowEnabled && (millis() - lastSlideshowAt >= slideshowIntervalMs)) {
