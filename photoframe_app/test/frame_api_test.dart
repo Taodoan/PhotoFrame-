@@ -193,6 +193,57 @@ void main() {
       expect(lastProg, 1.0);
       expect(otaMsg, 'Cập nhật OTA thành công!');
     });
+
+    test('parses Phase 3 keychain battery & GPIO3 slide switch fields and posts pwrSwitch', () async {
+      SharedPreferences.setMockInitialValues({'pf_frame_host': '192.168.1.50'});
+      String? postedPwrSwitch;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/gallery') {
+          return http.Response(
+            jsonEncode({
+              'total': 1500000,
+              'used': 60000,
+              'brightness': 80,
+              'slideshow': false,
+              'slideSec': 5,
+              'slideRandom': false,
+              'fwVersion': '2.3.0',
+              'batConnected': true,
+              'batMv': 3925,
+              'batPct': 67,
+              'pwrSwitch': true,
+              'pwrPinLow': true,
+              'staConnected': true,
+              'apSsid': 'Frame_1234',
+              'staSsid': 'MyHome',
+              'staIp': '192.168.1.50',
+              'items': [],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/settings') {
+          postedPwrSwitch = req.bodyFields['pwrSwitch'];
+          return http.Response('{"status":"ok"}', 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final api = FrameApiService(client: client);
+      await api.init();
+
+      final g = await api.fetchGallery();
+      expect(g.fwVersion, '2.3.0');
+      expect(g.batConnected, isTrue);
+      expect(g.batMv, 3925);
+      expect(g.batPct, 67);
+      expect(g.pwrSwitch, isTrue);
+      expect(g.pwrPinLow, isTrue);
+
+      await api.saveDisplayAndNightSettings(pwrSwitch: true);
+      expect(postedPwrSwitch, '1');
+    });
   });
 
   group('TelegramRelayService', () {

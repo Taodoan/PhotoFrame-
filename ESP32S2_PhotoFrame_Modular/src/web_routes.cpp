@@ -5,6 +5,7 @@
 #include "storage_mgr.h"
 #include "wifi_mgr.h"
 #include "power_mgr.h"
+#include "logic_core.h"
 #include "web_ui.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
@@ -31,24 +32,26 @@ static bool hasPairedKeys() {
 }
 
 static bool isKeyValid(const String &key) {
-  if (key.length() < 8) return false;
-  int start = 0;
-  while (start < (int)pairedKeysRaw.length()) {
-    int nl = pairedKeysRaw.indexOf('\n', start);
-    String line = (nl < 0) ? pairedKeysRaw.substring(start) : pairedKeysRaw.substring(start, nl);
-    line.trim();
-    if (line.length() > 0 && line == key) return true;
-    if (nl < 0) break;
-    start = nl + 1;
+  return isKeyInNewlineListCore(pairedKeysRaw.c_str(), key.c_str());
+}
+
+static bool checkRequestAuthorized(bool isOtaEndpoint, String *outErrMsg = nullptr) {
+  bool hasKeys = hasPairedKeys();
+  String k = server.hasHeader("X-Frame-Key") ? server.header("X-Frame-Key") : server.arg("key");
+  k.trim();
+  bool keyOk = hasKeys && isKeyValid(k);
+  bool directAp = (apRunning && WiFi.status() != WL_CONNECTED);
+  bool ok = isRequestAuthorizedCore(hasKeys, keyOk, directAp, isOtaEndpoint);
+  if (!ok && outErrMsg != nullptr) {
+    *outErrMsg = (isOtaEndpoint && !hasKeys)
+                     ? "Unauthorized: Bắt buộc ghép đôi PIN/QR trước khi nạp Firmware OTA!"
+                     : "Unauthorized: Pair via QR first";
   }
-  return false;
+  return ok;
 }
 
 static bool isAuthorizedRequest() {
-  if (!hasPairedKeys()) return true; // Chưa ghép đôi App nào -> cho phép tự do
-  String k = server.hasHeader("X-Frame-Key") ? server.header("X-Frame-Key") : server.arg("key");
-  k.trim();
-  if (isKeyValid(k)) return true;
+  if (checkRequestAuthorized(false)) return true;
   server.send(401, "text/plain", "Unauthorized: Pair via QR first");
   return false;
 }
@@ -438,6 +441,8 @@ static void handleInfo() {
   json += "\"staConnected\":" + String(staConnected ? "true" : "false") + ",";
   json += "\"staSsid\":\"" + jsonEscape(staSsid) + "\",";
   json += "\"staIp\":\"" + staIpStr + "\",";
+  json += "\"fwVersion\":\"" + String(FW_VERSION) + "\",";
+  json += "\"authRequired\":" + String(!checkRequestAuthorized(false) ? "true" : "false") + ",";
   json += "\"paired\":" + String(hasPairedKeys() ? "true" : "false");
   json += "}";
   server.sendHeader("Cache-Control", "no-store");
@@ -446,7 +451,7 @@ static void handleInfo() {
 
 static void handlePair() {
   if (qrMode != QR_APP_PAIR || currentPairPin.isEmpty()) {
-    server.send(403, "text/plain; charset=utf-8", "Hãy giữ nút BOOT 3s trên khung ảnh để mở QR ghép đôi!");
+    server.send(403, "text/plain; charset=utf-8", "Hãy nhấn đúp (2 lần) nút BOOT trên khung để vào Menu -> giữ 3s mở QR ghép đôi!");
     return;
   }
   String pin = server.arg("pin");
@@ -466,7 +471,7 @@ static void handlePair() {
       pairPinFailCount = 0;
       triggerQrClose = true;
       server.send(403, "text/plain; charset=utf-8",
-                  "Nhập sai PIN quá 5 lần! Đã hủy mã QR, hãy giữ nút BOOT 3s trên khung để tạo mã mới.");
+                  "Nhập sai PIN quá 5 lần! Đã hủy mã QR, hãy nhấn đúp nút BOOT trên khung để mở lại QR mới.");
       return;
     }
     uint8_t remain = MAX_PIN_ATTEMPTS - pairPinFailCount;
@@ -597,14 +602,9 @@ static void handleUpload() {
     uploadFirstFourBytes[0] = uploadFirstFourBytes[1] = uploadFirstFourBytes[2] = uploadFirstFourBytes[3] = 0;
     uploadLastTwoBytes[0] = uploadLastTwoBytes[1] = 0;
 
-    if (hasPairedKeys()) {
-      String k = server.hasHeader("X-Frame-Key") ? server.header("X-Frame-Key") : server.arg("key");
-      k.trim();
-      if (!isKeyValid(k)) {
-        uploadHasError = true;
-        uploadMessage = "Unauthorized: Pair via QR first";
-        return;
-      }
+    if (!checkRequestAuthorized(false, &uploadMessage)) {
+      uploadHasError = true;
+      return;
     }
 
     if (isRemoteBusy) {
@@ -751,14 +751,9 @@ static void handleOtaUpload() {
     otaWrittenBytes = 0;
     otaLastPctShown = 255;
 
-    if (hasPairedKeys()) {
-      String k = server.hasHeader("X-Frame-Key") ? server.header("X-Frame-Key") : server.arg("key");
-      k.trim();
-      if (!isKeyValid(k)) {
-        otaHasError = true;
-        otaMessage = "Unauthorized: Pair via QR first";
-        return;
-      }
+    if (!checkRequestAuthorized(true, &otaMessage)) {
+      otaHasError = true;
+      return;
     }
 
     if (isRemoteBusy) {

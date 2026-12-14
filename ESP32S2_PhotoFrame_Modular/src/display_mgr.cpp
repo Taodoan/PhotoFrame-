@@ -4,6 +4,7 @@
 #include "app_state.h"
 #include "wifi_mgr.h"
 #include "power_mgr.h"
+#include "logic_core.h"
 #include <WiFi.h>
 #include <math.h>
 #include <time.h>
@@ -215,11 +216,7 @@ bool evaluateNightModeNow() {
     uint8_t hh = 0, mm = 0;
     if (getSyncedTimeHm(hh, mm)) {
       uint16_t curMin = (uint16_t)hh * 60U + mm;
-      if (nightStartMin < nightEndMin) {
-        wantNight = (curMin >= nightStartMin && curMin < nightEndMin);
-      } else if (nightStartMin > nightEndMin) {
-        wantNight = (curMin >= nightStartMin || curMin < nightEndMin);
-      }
+      wantNight = isMinuteInNightWindowCore(curMin, nightStartMin, nightEndMin);
     }
   }
   bool changed = (wantNight != isNightDimActive);

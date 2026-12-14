@@ -2,6 +2,7 @@
 #include "config.h"
 #include "app_state.h"
 #include "display_mgr.h"
+#include "logic_core.h"
 #include <WiFi.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
@@ -94,13 +95,7 @@ void initPowerAndDisplayRails() {
 }
 
 static uint8_t lipoMvToPercent(uint16_t mv) {
-  if (mv >= 4180) return 100;
-  if (mv >= 4000) return (uint8_t)(80 + ((mv - 4000) * 20) / 180);
-  if (mv >= 3820) return (uint8_t)(50 + ((mv - 3820) * 30) / 180);
-  if (mv >= 3680) return (uint8_t)(20 + ((mv - 3680) * 30) / 140);
-  if (mv >= 3450) return (uint8_t)(5 + ((mv - 3450) * 15) / 230);
-  if (mv >= 3250) return (uint8_t)(((mv - 3250) * 5) / 200);
-  return 0;
+  return lipoMvToPercentCore(mv);
 }
 
 BatteryStatus readBatteryStatus() {
