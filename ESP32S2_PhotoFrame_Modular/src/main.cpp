@@ -21,6 +21,7 @@
 #include "wifi_mgr.h"
 #include "web_routes.h"
 #include "remote_mgr.h"
+#include "power_mgr.h"
 
 // Định nghĩa các biến trạng thái toàn cục
 WebServer server(80);
@@ -74,6 +75,11 @@ uint8_t nightBrightPct = 0;
 bool isNightDimActive = false;
 bool clockOverlayEnabled = false;
 uint32_t pendingRebootAt = 0;
+uint32_t batteryOverlayUntil = 0;
+bool powerSwitchArmed = false;
+uint32_t powerSwitchGraceUntil = 0;
+bool isDisplayReady = false;
+bool isOtaInProgress = false;
 
 static uint32_t lastNightCheckAt = 0;
 static uint8_t lastClockBadgeMin = 255;
@@ -103,11 +109,14 @@ static void tickNightModeAndClock() {
 
 void setup() {
   Serial.begin(115200);
-  delay(100);
+  delay(80);
   pinMode(BUTTON_BOOT_PIN, INPUT_PULLUP);
 
-  // 1. Khôi phục cấu hình từ NVS
+  // 1. Khôi phục cấu hình từ NVS (mở sớm để kiểm tra cờ công tắc gạt nguồn GPIO 3)
   prefs.begin("photoframe", false);
+  powerSwitchArmed = prefs.getBool("pwr_sw", false);
+  initPowerAndDisplayRails();
+
   currentBrightness = prefs.getUChar("bright", 80);
   activeFile = prefs.getString("active", "");
   slideshowSec = prefs.getUShort("slide_sec", 5);
@@ -181,6 +190,7 @@ void setup() {
 }
 
 void loop() {
+  checkPowerSwitch();
   checkBootButton();
   checkWiFiWatchdog();
 
@@ -234,6 +244,17 @@ void loop() {
   }
 
   if (bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+    if (batteryOverlayUntil > 0 && (int32_t)(millis() - batteryOverlayUntil) >= 0) {
+      batteryOverlayUntil = 0;
+      refreshBacklightNow();
+      if (!isAnimationPlaying()) {
+        if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
+          renderPhoto(activeFile, false, false);
+        } else {
+          showStatus("Frame Ready", TFT_GREEN);
+        }
+      }
+    }
     tickNightModeAndClock();
     tickAnimation();
     tickRemoteSync();

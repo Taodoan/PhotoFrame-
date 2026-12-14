@@ -10,7 +10,7 @@ class FrameUnauthorizedException implements Exception {
   final String message;
   const FrameUnauthorizedException([
     this.message =
-        'Khung ảnh đã khóa bảo mật. Hãy giữ nút BOOT 3 giây trên khung để mở QR rồi quét kết nối!',
+        'Khung ảnh đã khóa bảo mật. Hãy nhấn đúp nút BOOT trên khung để vào Menu -> mở QR rồi quét kết nối!',
   ]);
 
   @override
@@ -93,6 +93,11 @@ class GalleryData {
   final bool clockOverlay;
   final bool ntpSynced;
   final String timeStr;
+  final bool batConnected;
+  final int batMv;
+  final int batPct;
+  final bool pwrSwitch;
+  final bool pwrPinLow;
   final bool staConnected;
   final String apSsid;
   final String staSsid;
@@ -116,6 +121,11 @@ class GalleryData {
     this.clockOverlay = false,
     this.ntpSynced = false,
     this.timeStr = '',
+    this.batConnected = false,
+    this.batMv = 0,
+    this.batPct = 0,
+    this.pwrSwitch = false,
+    this.pwrPinLow = false,
     required this.staConnected,
     required this.apSsid,
     required this.staSsid,
@@ -140,6 +150,11 @@ class GalleryData {
         clockOverlay: (j['clockOverlay'] ?? false) as bool,
         ntpSynced: (j['ntpSynced'] ?? false) as bool,
         timeStr: (j['timeStr'] ?? '').toString(),
+        batConnected: (j['batConnected'] ?? false) as bool,
+        batMv: (j['batMv'] ?? 0) as int,
+        batPct: (j['batPct'] ?? 0) as int,
+        pwrSwitch: (j['pwrSwitch'] ?? false) as bool,
+        pwrPinLow: (j['pwrPinLow'] ?? false) as bool,
         staConnected: (j['staConnected'] ?? false) as bool,
         apSsid: (j['apSsid'] ?? 'ESP32S2_Frame') as String,
         staSsid: (j['staSsid'] ?? '') as String,
@@ -548,6 +563,7 @@ class FrameApiService {
     int? nightEndMin,
     int? nightBright,
     bool? clockOverlay,
+    bool? pwrSwitch,
   }) async {
     final body = <String, String>{
       if (rotation != null) 'rot': rotation.toString(),
@@ -556,6 +572,7 @@ class FrameApiService {
       if (nightEndMin != null) 'nightEndMin': nightEndMin.toString(),
       if (nightBright != null) 'nightBright': nightBright.toString(),
       if (clockOverlay != null) 'clock': clockOverlay ? '1' : '0',
+      if (pwrSwitch != null) 'pwrSwitch': pwrSwitch ? '1' : '0',
     };
     try {
       final res = await _client

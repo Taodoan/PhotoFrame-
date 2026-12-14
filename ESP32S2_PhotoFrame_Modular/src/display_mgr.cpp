@@ -3,6 +3,7 @@
 #include "storage_mgr.h"
 #include "app_state.h"
 #include "wifi_mgr.h"
+#include "power_mgr.h"
 #include <WiFi.h>
 #include <math.h>
 #include <time.h>
@@ -91,7 +92,11 @@ static bool drawSinglePfaFrame(File &f, const AnimFrameDesc &desc) {
     if (!animCaption.isEmpty()) {
       drawCaptionBanner(animCaption);
     }
-    drawCornerClockBadge();
+    if (batteryOverlayUntil > 0 && (int32_t)(batteryOverlayUntil - millis()) > 0) {
+      drawBatteryOverlayBadge();
+    } else {
+      drawCornerClockBadge();
+    }
   }
   return ok;
 }
@@ -262,6 +267,60 @@ void drawCornerClockBadge() {
   tft.endWrite();
 }
 
+static BatteryStatus cachedBatPopup = {0, 0, false};
+
+void drawBatteryOverlayBadge() {
+  uint32_t accent = TFT_CYAN;
+  char label[32];
+  if (cachedBatPopup.connected) {
+    if (cachedBatPopup.percent >= 50) {
+      accent = TFT_GREEN;
+    } else if (cachedBatPopup.percent >= 20) {
+      accent = TFT_YELLOW;
+    } else {
+      accent = TFT_RED;
+    }
+    snprintf(label, sizeof(label), "Pin: %u%% (%.2fV)",
+             (unsigned)cachedBatPopup.percent,
+             cachedBatPopup.milliVolts / 1000.0f);
+  } else {
+    snprintf(label, sizeof(label), "Pin: Chua gan (GPIO%d)", BAT_ADC_PIN);
+  }
+
+  tft.startWrite();
+  tft.fillRoundRect(16, 8, 208, 30, 8, TFT_BLACK);
+  tft.drawRoundRect(16, 8, 208, 30, 8, accent);
+
+  // Vẽ biểu tượng viên pin nhỏ bên trái
+  const int bx = 26, by = 16, bw = 24, bh = 13;
+  tft.drawRoundRect(bx, by, bw, bh, 2, TFT_WHITE);
+  tft.fillRect(bx + bw, by + 3, 3, 7, TFT_WHITE);
+  if (cachedBatPopup.connected && cachedBatPopup.percent > 0) {
+    int fw = ((bw - 4) * cachedBatPopup.percent) / 100;
+    if (fw < 2) fw = 2;
+    tft.fillRect(bx + 2, by + 2, fw, bh - 4, accent);
+  }
+
+  tft.setFont(&fonts::Font2);
+  tft.setTextSize(1);
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(label, bx + bw + 10, 23);
+  tft.endWrite();
+}
+
+void showBatteryPopup5s() {
+  refreshBacklightNow();
+#if TFT_BL_PIN >= 0
+  if (isNightDimActive && nightBrightPct < 25) {
+    tft.setBrightness(brightnessToPwm(35));
+  }
+#endif
+  cachedBatPopup = getCachedBatteryStatus(true);
+  batteryOverlayUntil = millis() + BAT_OVERLAY_MS;
+  drawBatteryOverlayBadge();
+}
+
 void drawOtaProgressScreen(uint8_t pct, const char *subMsg) {
   if (pct > 100) pct = 100;
   static bool headerDrawn = false;
@@ -313,6 +372,7 @@ void drawOtaProgressScreen(uint8_t pct, const char *subMsg) {
 
 void initDisplay() {
   tft.begin();
+  isDisplayReady = true;
   tft.setRotation(displayRotation % 4);
   tft.setFont(&fonts::Font2);
   tft.setTextSize(1);

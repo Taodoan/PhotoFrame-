@@ -4,6 +4,7 @@
 #include "display_mgr.h"
 #include "storage_mgr.h"
 #include "wifi_mgr.h"
+#include "power_mgr.h"
 #include "web_ui.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
@@ -83,6 +84,7 @@ static void handleCaptivePortal() {
   server.send(404, "text/plain", "Not found");
 }
 
+#if PORTAL_FAKE_INTERNET
 static void sendProbe204() {
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("Connection", "close");
@@ -94,6 +96,7 @@ static void sendProbeText(const char *contentType, const char *body) {
   server.sendHeader("Connection", "close");
   server.send(200, contentType, body);
 }
+#endif
 
 static void handleGallery() {
   if (!isAuthorizedRequest()) return;
@@ -108,6 +111,9 @@ static void handleGallery() {
   if (ntpSynced) {
     snprintf(timeBuf, sizeof(timeBuf), "%02u:%02u", (unsigned)hh, (unsigned)mm);
   }
+
+  BatteryStatus bat = getCachedBatteryStatus(false);
+  bool pwrLow = isPowerSwitchPinLow();
 
   String json = "{";
   json += "\"total\":" + String(totalBytes) + ",";
@@ -126,6 +132,11 @@ static void handleGallery() {
   json += "\"clockOverlay\":" + String(clockOverlayEnabled ? "true" : "false") + ",";
   json += "\"ntpSynced\":" + String(ntpSynced ? "true" : "false") + ",";
   json += "\"timeStr\":\"" + String(timeBuf) + "\",";
+  json += "\"batConnected\":" + String(bat.connected ? "true" : "false") + ",";
+  json += "\"batMv\":" + String(bat.milliVolts) + ",";
+  json += "\"batPct\":" + String(bat.percent) + ",";
+  json += "\"pwrSwitch\":" + String(powerSwitchArmed ? "true" : "false") + ",";
+  json += "\"pwrPinLow\":" + String(pwrLow ? "true" : "false") + ",";
   json += "\"staConnected\":" + String(staConnected ? "true" : "false") + ",";
   json += "\"apSsid\":\"" + jsonEscape(apSsid) + "\",";
   json += "\"staSsid\":\"" + jsonEscape(staSsid) + "\",";
@@ -301,6 +312,16 @@ static void handleSettingsSave() {
       } else {
         needRedraw = true;
       }
+    }
+  }
+
+  if (server.hasArg("pwrSwitch")) {
+    bool wantSw = (server.arg("pwrSwitch") == "1");
+    powerSwitchArmed = wantSw;
+    prefs.putBool("pwr_sw", powerSwitchArmed);
+    if (powerSwitchArmed) {
+      // Đợi trả HTTP 200 xong rồi mới kiểm tra ngủ sâu nếu chân GPIO 3 đang hở
+      powerSwitchGraceUntil = millis() + 900UL;
     }
   }
 
@@ -711,6 +732,7 @@ static void handleUpload() {
 }
 
 static void restoreScreenAfterOtaError() {
+  isOtaInProgress = false;
   if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
     pendingDisplayFile = activeFile;
     triggerDisplayNow = true;
@@ -752,6 +774,7 @@ static void handleOtaUpload() {
       return;
     }
     otaTotalExpected = (cl > 256) ? (size_t)cl : MAX_OTA_SIZE;
+    isOtaInProgress = true;
     stopAnimationPlayback();
     drawOtaProgressScreen(0, "Starting OTA...");
   } else if (upload.status == UPLOAD_FILE_WRITE) {
@@ -853,6 +876,7 @@ void setupWebRoutes() {
   server.on("/api/settings", HTTP_POST, handleSettingsSave);
   server.on("/api/ota", HTTP_POST, []() {
     int code = otaOk ? 200 : (otaMessage.startsWith("Unauthorized") ? 401 : (otaMessage.startsWith("Khung đang đồng bộ") ? 503 : 400));
+    isOtaInProgress = false;
     server.sendHeader("Connection", "close");
     server.send(code, "text/plain; charset=utf-8", otaMessage);
     if (otaOk) {

@@ -4,6 +4,7 @@
 #include "storage_mgr.h"
 #include "display_mgr.h"
 #include "wifi_mgr.h"
+#include "power_mgr.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <LittleFS.h>
@@ -112,8 +113,13 @@ static String handleTelegramBotCommand(const String &cmdLine) {
       snprintf(tb, sizeof(tb), "%02u:%02u", (unsigned)hh, (unsigned)mm);
       timeStr = String(tb);
     }
+    BatteryStatus bat = readBatteryStatus();
+    String batStr = bat.connected
+                        ? (String(bat.percent) + "% (" + String(bat.milliVolts / 1000.0f, 2) + "V)")
+                        : String("Chua gan");
     return "PhotoFrame v" + String(FW_VERSION) + "\n"
            "Wi-Fi: " + staSsid + " (" + ip + ")\n"
+           "Pin: " + batStr + "\n"
            "Anh: " + String(photos.size()) + " | Trong: " + String(freeKb) + " KB\n"
            "Do sang: " + String(currentBrightness) + "% | Xoay: " + String((int)(displayRotation % 4) * 90) + " deg\n"
            "Slide: " + String(slideshowEnabled ? "ON" : "OFF") +

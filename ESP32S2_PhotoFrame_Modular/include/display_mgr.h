@@ -62,6 +62,8 @@ bool evaluateNightModeNow();
 void applyDisplayRotation(uint8_t rotIndex, bool redrawCurrent = true);
 bool getSyncedTimeHm(uint8_t &outHour, uint8_t &outMin);
 void drawCornerClockBadge();
+void showBatteryPopup5s();
+void drawBatteryOverlayBadge();
 void drawOtaProgressScreen(uint8_t pct, const char *subMsg);
 void tuneST7789DeepBlack();
 void showStatus(const char *msg, uint32_t color = TFT_WHITE);

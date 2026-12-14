@@ -210,8 +210,8 @@ class AppStrings {
   String get qrScannerTitle =>
       isVi ? 'Quét mã QR trên Khung ảnh' : 'Scan QR on PhotoFrame';
   String get qrScannerHint => isVi
-      ? 'Giữ nút BOOT 3 giây trên khung ảnh để mở mã QR, sau đó đưa camera vào quét kết nối'
-      : 'Hold BOOT for 3s on the Frame to show QR code, then point your camera to pair';
+      ? 'Nhấn đúp (2 lần) nút BOOT trên khung để vào Menu -> giữ 3s mở QR, rồi đưa camera vào quét'
+      : 'Double-click BOOT on Frame for Menu -> hold 3s to show QR, then scan to pair';
 
   // Host Dialog
   String get hostDialogTitle =>
@@ -222,8 +222,8 @@ class AppStrings {
 
   // Common Errors & Network Messages
   String get unauthorizedDefaultMsg => isVi
-      ? 'Khung ảnh đã khóa bảo mật. Hãy giữ nút BOOT 3 giây trên khung để mở QR rồi quét kết nối!'
-      : 'Frame is security-locked. Hold BOOT for 3s on Frame to open QR and scan to pair!';
+      ? 'Khung ảnh đã khóa bảo mật. Hãy nhấn đúp nút BOOT trên khung để vào Menu -> mở QR rồi quét kết nối!'
+      : 'Frame is security-locked. Double-click BOOT on Frame for Menu -> open QR and scan to pair!';
   String frameTimeout(String host) => isVi
       ? 'Quá thời gian phản hồi từ khung ảnh ($host). Kiểm tra nguồn điện hoặc Wi-Fi.'
       : 'Timed out waiting for Frame ($host). Please check power or Wi-Fi.';
@@ -516,4 +516,46 @@ class AppStrings {
   String get gifZoomLabel => isVi ? 'Zoom GIF' : 'GIF Zoom';
   String get gifPanYLabel => isVi ? 'Dịch lên / xuống' : 'Vertical pan';
   String get gifPanXLabel => isVi ? 'Dịch trái / phải' : 'Horizontal pan';
+
+  // Phase 3: Keychain Battery & Hardware Slide Switch (GPIO 1 & GPIO 3)
+  String get keychainPowerTitle => isVi
+      ? '🔋 PIN MÓC KHÓA & CÔNG TẮC GẠT (GPIO 1 / GPIO 3)'
+      : '🔋 KEYCHAIN BATTERY & SLIDE SWITCH (GPIO 1 / 3)';
+  String batteryStatusText(bool connected, int pct, int mv) {
+    if (!connected || mv <= 0) {
+      return isVi
+          ? 'Pin LiPo (GPIO 1): Chưa gắn cầu phân áp (nhấn 1 lần BOOT để xem trên khung)'
+          : 'LiPo Battery (GPIO 1): Divider not detected (1-click BOOT on frame)';
+    }
+    final vStr = (mv / 1000.0).toStringAsFixed(2);
+    return isVi
+        ? 'Pin LiPo: $pct% ($vStr V) • Nhấn 1 lần BOOT hiện 5s'
+        : 'LiPo Battery: $pct% ($vStr V) • 1-click BOOT for 5s OSD';
+  }
+
+  String get pwrSwitchToggleTitle => isVi
+      ? '🔌 Công tắc gạt Ngủ sâu (GPIO 3 ↔ GND)'
+      : '🔌 Deep-Sleep Slide Switch (GPIO 3 ↔ GND)';
+  String pwrSwitchSubText(bool pinLow, bool armed) {
+    if (pinLow) {
+      return isVi
+          ? 'Chân GPIO 3: Đang nối GND (ON) — Gạt hở mạch sẽ ngủ sâu vài chục µA'
+          : 'GPIO 3: Grounded (ON) — Opening switch enters µA Deep Sleep';
+    }
+    return armed
+        ? (isVi
+              ? 'Chân GPIO 3: Đang hở (Chuẩn bị ngủ sâu)'
+              : 'GPIO 3: Open (Entering Deep Sleep)')
+        : (isVi
+              ? 'Chân GPIO 3: Đang hở — Tự động kích hoạt ngay khi gạt nối GND'
+              : 'GPIO 3: Open — Auto-arms automatically once shorted to GND');
+  }
+
+  String get pwrSwitchOpenWarnTitle => isVi
+      ? 'Chân GPIO 3 hiện đang hở!'
+      : 'GPIO 3 is currently open!';
+  String get pwrSwitchOpenWarnBody => isVi
+      ? 'Chân GPIO 3 chưa nối xuống GND. Nếu bật chế độ công tắc gạt ngay bây giờ, khung sẽ hiểu công tắc đang TẮT và ngủ sâu luôn cho đến khi bạn nối GPIO 3 với GND (hoặc bấm RST + giữ BOOT để mở khóa).\n\nBạn vẫn muốn bật ngay chứ?'
+      : 'GPIO 3 is not shorted to GND right now. Enabling slide-switch mode now will immediately put the Frame into Deep Sleep until GPIO 3 is connected to GND (or press RST + hold BOOT to disarm).\n\nEnable anyway?';
+  String get enableNowBtn => isVi ? 'Bật & Ngủ ngay' : 'Enable & Sleep';
 }

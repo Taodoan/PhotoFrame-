@@ -17,7 +17,7 @@
 #define TFT_USE_DMA     0          // 0 = tắt DMA khi chạy chung Wi-Fi
 
 // ---------------- CHẾ ĐỘ PORTAL & WI-FI ----------------
-#define PORTAL_FAKE_INTERNET 1     // 1 = giả lập có Internet cho URL dò mạng (không bật popup, không đẩy sang 4G)
+#define PORTAL_FAKE_INTERNET 0     // 0 = trung thực báo không có Internet để Android hiện popup giữ kết nối ổn định, không tự đá văng
 #define AP_TX_POWER        WIFI_POWER_11dBm    // Công suất phát AP 11 dBm ổn định (tăng lên WIFI_POWER_15dBm nếu sóng yếu)
 #define STA_TX_POWER       WIFI_POWER_19_5dBm  // Công suất tối đa khi bắt Wi-Fi nhà
 #define WIFI_SSID       "ESP32S2_Frame"
@@ -34,7 +34,17 @@
 #define MAX_PIN_ATTEMPTS   5
 #define MAX_PAIRED_DEVICES 10
 
-// ---------------- PHASE 2: OTA, NTP NIGHT MODE & CLOCK ----------------
-#define FW_VERSION         "2.2.0"
-#define NTP_GMT_OFFSET_SEC (7L * 3600L)
-#define MAX_OTA_SIZE       1310720UL
+// ---------------- PHASE 2 & 3: OTA, NTP NIGHT MODE, PIN & DEEP SLEEP ----------------
+#define FW_VERSION          "2.3.0"
+#define NTP_GMT_OFFSET_SEC  (7L * 3600L)
+#define MAX_OTA_SIZE        1310720UL
+
+// Cấu hình phần cứng Móc khóa chạy Pin (an toàn khi chưa hàn linh kiện)
+#define TFT_VCC_PIN_1       4          // 2 chân RTC GPIO đấu song song cấp VCC cho màn ST7789 (40mA drive/chân)
+#define TFT_VCC_PIN_2       5
+#define BAT_ADC_PIN         1          // Chân ADC1 đọc cầu phân áp (2x 103 = 10k + 10k) từ cực dương Pin LiPo
+#define BAT_DIVIDER_RATIO   2.0128f    // Hiệu chuẩn thực tế từ 3.925V -> 1.950V qua 2 trở 103
+#define BAT_OVERLAY_MS      5000UL     // Hiện % pin 5 giây khi nhấn nhả 1 lần nút BOOT
+#define BOOT_DBLCLICK_MS    320UL      // Khoảng nhận diện nhấn đúp (2 lần) nút BOOT để vào Menu
+#define POWER_SWITCH_ENABLE 1          // Công tắc gạt nguồn (GPIO 3 nối GND = Bật, hở mạch = Ngủ sâu Deep Sleep)
+#define POWER_SWITCH_PIN    3          // Chân RTC GPIO nối công tắc gạt xuống GND (dùng sẵn RTC Pull-up nội)

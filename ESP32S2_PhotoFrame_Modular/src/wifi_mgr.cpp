@@ -169,10 +169,21 @@ void checkBootButton() {
   static uint32_t pressStartAt = 0;
   static uint32_t lastBarDrawAt = 0;
   static uint8_t lastBarPct = 255;
+  static bool waitingSecondClick = false;
+  static uint32_t firstClickReleaseAt = 0;
 
+  uint32_t now = millis();
   bool isPressed = (digitalRead(BUTTON_BOOT_PIN) == LOW);
+
+  // Nếu đã hết thời gian chờ nhấn đúp mà người dùng chỉ nhấn nhả 1 lần ở màn hình chính -> hiện % pin 5 giây!
+  if (waitingSecondClick && !isPressed && (now - firstClickReleaseAt > BOOT_DBLCLICK_MS)) {
+    waitingSecondClick = false;
+    if (bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+      showBatteryPopup5s();
+    }
+  }
+
   if (isPressed) {
-    uint32_t now = millis();
     if (!wasPressed) {
       wasPressed = true;
       longPressHandled = false;
@@ -180,65 +191,76 @@ void checkBootButton() {
       pressStartAt = now;
       lastBarDrawAt = 0;
       lastBarPct = 255;
+
+      // Phát hiện nhấn lần 2 ngay trong cửa sổ nhấn đúp từ màn hình chính -> Mở Menu chọn chế độ!
+      if (waitingSecondClick && (now - firstClickReleaseAt <= BOOT_DBLCLICK_MS) &&
+          bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+        waitingSecondClick = false;
+        longPressHandled = true; // Chặn xử lý lặp khi nhả lần nhấn thứ 2
+        batteryOverlayUntil = 0;
+        bootMenuState = MENU_QR_APP;
+        bootMenuAt = now;
+        drawBootMenuScreen();
+        return;
+      }
+      waitingSecondClick = false;
     } else if (!longPressHandled) {
       uint32_t elapsed = now - pressStartAt;
+      // Chỉ cho phép nhấn giữ 3 giây khi ĐANG Ở TRONG MENU (bỏ nhấn giữ mở QR trực tiếp từ màn chính)
       if (bootMenuState != MENU_NONE) {
-        bootMenuAt = now; // Giữ menu không tự thoát khi đang giữ nút
-      }
-
-      if (elapsed >= BOOT_HOLD_MS) {
-        longPressHandled = true;
-        bool isDanger = (bootMenuState == MENU_RESET_KEYS);
-        if (bootMenuState != MENU_NONE || qrMode == QR_NONE) {
+        bootMenuAt = now;
+        if (elapsed >= BOOT_HOLD_MS) {
+          longPressHandled = true;
+          bool isDanger = (bootMenuState == MENU_RESET_KEYS);
           drawBootHoldProgress(100, isDanger, !progressShown);
           delay(120);
-        }
-        progressShown = false;
-        if (bootMenuState == MENU_RESET_KEYS) {
-          pairedKeysRaw = "";
-          prefs.remove("paired_keys");
-          showStatus("Da xoa Key!", TFT_YELLOW);
-          delay(1000);
-          closeQrAndRestore();
-        } else {
-          // Giữ 3s từ màn ảnh chính hoặc chọn mục 1 -> mở QR kết nối hợp nhất (tự kèm AP nếu chưa nối Wi-Fi)
-          drawAppPairQrScreen();
-        }
-      } else if (elapsed >= 200 && (now - lastBarDrawAt >= 40)) {
-        uint8_t pct = (uint8_t)((elapsed * 100UL) / BOOT_HOLD_MS);
-        if (pct != lastBarPct && (bootMenuState != MENU_NONE || qrMode == QR_NONE)) {
-          drawBootHoldProgress(pct, bootMenuState == MENU_RESET_KEYS, !progressShown);
-          progressShown = true;
-          lastBarPct = pct;
-          lastBarDrawAt = now;
+          progressShown = false;
+          if (bootMenuState == MENU_RESET_KEYS) {
+            pairedKeysRaw = "";
+            prefs.remove("paired_keys");
+            showStatus("Da xoa Key!", TFT_YELLOW);
+            delay(1000);
+            closeQrAndRestore();
+          } else {
+            drawAppPairQrScreen();
+          }
+        } else if (elapsed >= 200 && (now - lastBarDrawAt >= 40)) {
+          uint8_t pct = (uint8_t)((elapsed * 100UL) / BOOT_HOLD_MS);
+          if (pct != lastBarPct) {
+            drawBootHoldProgress(pct, bootMenuState == MENU_RESET_KEYS, !progressShown);
+            progressShown = true;
+            lastBarPct = pct;
+            lastBarDrawAt = now;
+          }
         }
       }
     }
   } else {
     if (wasPressed && !longPressHandled) {
-      uint32_t heldMs = millis() - pressStartAt;
-      if (heldMs >= 600) {
-        // Thả nút giữa chừng khi đang giữ -> hủy thao tác, xóa thanh tiến độ
-        if (progressShown) {
-          if (bootMenuState != MENU_NONE) {
+      uint32_t heldMs = now - pressStartAt;
+      if (bootMenuState != MENU_NONE) {
+        if (heldMs >= 600) {
+          if (progressShown) {
             drawBootHoldProgress(0, bootMenuState == MENU_RESET_KEYS);
-            bootMenuAt = millis();
-          } else {
-            closeQrAndRestore();
+            bootMenuAt = now;
           }
+        } else if (bootMenuState == MENU_QR_APP) {
+          bootMenuState = MENU_RESET_KEYS;
+          bootMenuAt = now;
+          drawBootMenuScreen();
+        } else {
+          closeQrAndRestore();
         }
       } else if (qrMode != QR_NONE) {
-        closeQrAndRestore();
-      } else if (bootMenuState == MENU_NONE) {
-        bootMenuState = MENU_QR_APP;
-        bootMenuAt = millis();
-        drawBootMenuScreen();
-      } else if (bootMenuState == MENU_QR_APP) {
-        bootMenuState = MENU_RESET_KEYS;
-        bootMenuAt = millis();
-        drawBootMenuScreen();
+        if (heldMs < 800) {
+          closeQrAndRestore();
+        }
       } else {
-        closeQrAndRestore();
+        // Đang ở màn hình ảnh chính: ghi nhận nhấn nhả ngắn, chờ xem có nhấn lần 2 (double-click) không
+        if (heldMs < 700) {
+          waitingSecondClick = true;
+          firstClickReleaseAt = now;
+        }
       }
     }
     wasPressed = false;

@@ -119,8 +119,11 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
 
     <hr style="border:none;border-top:1px solid var(--card-border);margin:12px 0">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-      <div style="font-size:12.5px;font-weight:700">🖥️ Màn hình, Ngủ đêm & OTA (<span id="fwVerText">v2.2.0</span>)</div>
-      <div id="ntpTimeText" class="small">NTP: --:--</div>
+      <div style="font-size:12.5px;font-weight:700">🖥️ Màn hình, Pin, Ngủ đêm & OTA (<span id="fwVerText">v2.3.0</span>)</div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <div id="batStatusText" class="small">🔋 Pin: --</div>
+        <div id="ntpTimeText" class="small">NTP: --:--</div>
+      </div>
     </div>
     <div class="row" style="flex-wrap:wrap;align-items:center;margin-top:8px">
       <span class="small">Xoay:</span>
@@ -132,6 +135,9 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
       </select>
       <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
         <input id="clockChk" type="checkbox"> Đồng hồ góc
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
+        <input id="pwrSwitchChk" type="checkbox"> 🔌 Nút gạt (GPIO3)
       </label>
       <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
         <input id="nightChk" type="checkbox"> 🌙 Ngủ đêm
@@ -297,7 +303,7 @@ const strings = {
     deleteConfirm: "Delete photo ",
     deleteError: "Delete error: ",
     pairTitle: "🔐 Frame Security Pairing",
-    pairHint: "On the frame: hold BOOT for 3s (or select [1. QR Ket noi App]) to display the 6-digit PIN, then enter it below:",
+    pairHint: "On the frame: double-click BOOT to open the Menu, then hold 3s on [1. QR Ket noi App] to show the 6-digit PIN:",
     pairPinPh: "6-digit PIN",
     pairBtn: "🔑 Verify PIN",
     pairLocked: "🔒 Frame is locked — enter 6-digit PIN to unlock Web Studio",
@@ -342,7 +348,7 @@ const strings = {
     deleteConfirm: "Bạn có chắc muốn xóa ảnh ",
     deleteError: "Lỗi xóa: ",
     pairTitle: "🔐 Ghép đôi bảo mật với Khung ảnh",
-    pairHint: "Trên khung ảnh: giữ nút BOOT 3 giây (hoặc chọn [1. QR Ket noi App]) để hiện mã PIN 6 số trên màn hình, sau đó nhập PIN vào ô dưới:",
+    pairHint: "Trên khung ảnh: nhấn đúp (2 lần) nút BOOT để vào Menu, sau đó giữ 3 giây ở [1. QR Ket noi App] để hiện mã PIN 6 số:",
     pairPinPh: "PIN 6 số",
     pairBtn: "🔑 Xác nhận PIN",
     pairLocked: "🔒 Khung ảnh đã khóa bảo mật — nhập PIN 6 số để mở khóa Web",
@@ -439,9 +445,11 @@ const brightSlider = document.getElementById('brightSlider');
 const storageText = document.getElementById('storageText');
 const storageFill = document.getElementById('storageFill');
 const fwVerText = document.getElementById('fwVerText');
+const batStatusText = document.getElementById('batStatusText');
 const ntpTimeText = document.getElementById('ntpTimeText');
 const rotSel = document.getElementById('rotSel');
 const clockChk = document.getElementById('clockChk');
+const pwrSwitchChk = document.getElementById('pwrSwitchChk');
 const nightChk = document.getElementById('nightChk');
 const nightStartIn = document.getElementById('nightStartIn');
 const nightEndIn = document.getElementById('nightEndIn');
@@ -1179,7 +1187,13 @@ async function refreshGallery() {
     if (data.fwVersion) fwVerText.textContent = 'v' + data.fwVersion;
     if (typeof data.rotation !== 'undefined') rotSel.value = String(data.rotation);
     clockChk.checked = !!data.clockOverlay;
+    pwrSwitchChk.checked = !!data.pwrSwitch;
     nightChk.checked = !!data.nightMode;
+    if (data.batConnected) {
+      batStatusText.textContent = `🔋 ${data.batPct}% (${(data.batMv / 1000).toFixed(2)}V)`;
+    } else {
+      batStatusText.textContent = '🔋 Pin: Chưa gắn';
+    }
     if (typeof data.nightStartMin === 'number') {
       const h = String(Math.floor(data.nightStartMin / 60)).padStart(2, '0');
       const m = String(data.nightStartMin % 60).padStart(2, '0');
@@ -1408,6 +1422,7 @@ saveSettingsBtn.addEventListener('click', async () => {
     const fd = new URLSearchParams();
     fd.append('rot', rotSel.value);
     fd.append('clock', clockChk.checked ? '1' : '0');
+    fd.append('pwrSwitch', pwrSwitchChk.checked ? '1' : '0');
     fd.append('night', nightChk.checked ? '1' : '0');
     fd.append('nightStartMin', String(parseHmToMin(nightStartIn.value, 1380)));
     fd.append('nightEndMin', String(parseHmToMin(nightEndIn.value, 390)));

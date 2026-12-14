@@ -74,6 +74,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _nightStartMin = 1380; // 23:00
   int _nightEndMin = 390; // 06:30
   int _nightBright = 0;
+  bool _pwrSwitch = false;
   bool _savingDisplaySettings = false;
   bool _otaUploading = false;
   double _otaProgress = 0.0;
@@ -266,6 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _nightStartMin = data.nightStartMin;
         _nightEndMin = data.nightEndMin;
         _nightBright = data.nightBright;
+        _pwrSwitch = data.pwrSwitch;
         if (_wifiSsidCtrl.text.isEmpty && data.staSsid.isNotEmpty) {
           _wifiSsidCtrl.text = data.staSsid;
         }
@@ -708,6 +710,7 @@ class _HomeScreenState extends State<HomeScreen> {
     int? rotation,
     bool? clockOverlay,
     bool? nightMode,
+    bool? pwrSwitch,
     bool showToastOnSuccess = true,
   }) async {
     setState(() => _savingDisplaySettings = true);
@@ -720,6 +723,7 @@ class _HomeScreenState extends State<HomeScreen> {
         nightStartMin: _nightStartMin,
         nightEndMin: _nightEndMin,
         nightBright: _nightBright,
+        pwrSwitch: pwrSwitch ?? _pwrSwitch,
       );
       ok = true;
     }, errorPrefix: _s.saveDisplaySettingsErrorPrefix);
@@ -728,6 +732,33 @@ class _HomeScreenState extends State<HomeScreen> {
       if (showToastOnSuccess) _showToast(_s.savedDisplaySettingsToast);
       await _refreshGallery(includeRemoteStatus: false);
     }
+  }
+
+  Future<void> _handleTogglePwrSwitch(bool wantOn) async {
+    final pinLow = _gallery?.pwrPinLow ?? false;
+    if (wantOn && !pinLow) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF131721),
+          title: Text(_s.pwrSwitchOpenWarnTitle),
+          content: Text(_s.pwrSwitchOpenWarnBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_s.enableNowBtn),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+    }
+    setState(() => _pwrSwitch = wantOn);
+    await _saveDisplayAndNight(pwrSwitch: wantOn, showToastOnSuccess: false);
   }
 
   Future<void> _handlePickAndUploadOta() async {
@@ -1787,6 +1818,7 @@ class _HomeScreenState extends State<HomeScreen> {
             nightStartMin: _nightStartMin,
             nightEndMin: _nightEndMin,
             nightBright: _nightBright,
+            pwrSwitch: _pwrSwitch,
             savingSettings: _savingDisplaySettings,
             otaUploading: _otaUploading,
             otaProgress: _otaProgress,
@@ -1805,6 +1837,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onNightStartChanged: (m) => setState(() => _nightStartMin = m),
             onNightEndChanged: (m) => setState(() => _nightEndMin = m),
             onNightBrightChanged: (b) => setState(() => _nightBright = b),
+            onPwrSwitchChanged: _handleTogglePwrSwitch,
             onSaveDisplayNight: () => _saveDisplayAndNight(),
             onPickAndUploadOta: _handlePickAndUploadOta,
           ),

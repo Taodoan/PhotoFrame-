@@ -62,3 +62,8 @@ extern uint8_t nightBrightPct;      // Độ sáng khi ngủ đêm (0..30%)
 extern bool isNightDimActive;
 extern bool clockOverlayEnabled;
 extern uint32_t pendingRebootAt;
+extern uint32_t batteryOverlayUntil;
+extern bool powerSwitchArmed;       // Tự kích hoạt khi phát hiện GPIO 3 kéo GND hoặc bật từ App/Web
+extern uint32_t powerSwitchGraceUntil;
+extern bool isDisplayReady;
+extern bool isOtaInProgress;

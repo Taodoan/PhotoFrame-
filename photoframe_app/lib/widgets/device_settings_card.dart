@@ -13,6 +13,7 @@ class DeviceSettingsCard extends StatelessWidget {
   final int nightStartMin;
   final int nightEndMin;
   final int nightBright;
+  final bool pwrSwitch;
   final bool savingSettings;
   final bool otaUploading;
   final double otaProgress;
@@ -22,6 +23,7 @@ class DeviceSettingsCard extends StatelessWidget {
   final ValueChanged<int> onNightStartChanged;
   final ValueChanged<int> onNightEndChanged;
   final ValueChanged<int> onNightBrightChanged;
+  final ValueChanged<bool> onPwrSwitchChanged;
   final VoidCallback onSaveDisplayNight;
   final VoidCallback onPickAndUploadOta;
 
@@ -37,6 +39,7 @@ class DeviceSettingsCard extends StatelessWidget {
     required this.nightStartMin,
     required this.nightEndMin,
     required this.nightBright,
+    required this.pwrSwitch,
     required this.savingSettings,
     required this.otaUploading,
     required this.otaProgress,
@@ -46,6 +49,7 @@ class DeviceSettingsCard extends StatelessWidget {
     required this.onNightStartChanged,
     required this.onNightEndChanged,
     required this.onNightBrightChanged,
+    required this.onPwrSwitchChanged,
     required this.onSaveDisplayNight,
     required this.onPickAndUploadOta,
   });
@@ -76,10 +80,14 @@ class DeviceSettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fwVer = gallery?.fwVersion ?? '2.2.0';
+    final fwVer = gallery?.fwVersion ?? '2.3.0';
     final ntpSynced = gallery?.ntpSynced ?? false;
     final timeStr = gallery?.timeStr ?? '';
     final nightActive = gallery?.nightActive ?? false;
+    final batConnected = gallery?.batConnected ?? false;
+    final batPct = gallery?.batPct ?? 0;
+    final batMv = gallery?.batMv ?? 0;
+    final pwrPinLow = gallery?.pwrPinLow ?? false;
     final disabled = !ready || busy || savingSettings || otaUploading;
 
     return Container(
@@ -216,6 +224,80 @@ class DeviceSettingsCard extends StatelessWidget {
               ),
             ),
           ],
+
+          const Divider(color: Colors.white12, height: 24),
+
+          // 1.5 Keychain Battery (GPIO 1) & Deep-Sleep Slide Switch (GPIO 3)
+          Text(
+            s.keychainPowerTitle,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Colors.white60,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: batConnected
+                    ? (batPct >= 25
+                          ? Colors.greenAccent.withValues(alpha: 0.35)
+                          : Colors.amber.withValues(alpha: 0.45))
+                    : Colors.white12,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  batConnected
+                      ? (batPct >= 80
+                            ? Icons.battery_full_rounded
+                            : (batPct >= 30
+                                  ? Icons.battery_5_bar_rounded
+                                  : Icons.battery_alert_rounded))
+                      : Icons.battery_unknown_rounded,
+                  size: 19,
+                  color: batConnected
+                      ? (batPct >= 25 ? Colors.greenAccent : Colors.amber)
+                      : Colors.white54,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    s.batteryStatusText(batConnected, batPct, batMv),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: batConnected ? Colors.white : Colors.white70,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              s.pwrSwitchToggleTitle,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              s.pwrSwitchSubText(pwrPinLow, pwrSwitch),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: pwrPinLow ? Colors.greenAccent : Colors.white54,
+              ),
+            ),
+            value: pwrSwitch,
+            onChanged: disabled ? null : onPwrSwitchChanged,
+          ),
 
           const Divider(color: Colors.white12, height: 24),
 
