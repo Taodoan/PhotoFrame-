@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>ESP32 PhotoFrame — Studio V2.6</title>
+<title>ESP32 PhotoFrame — Studio v2.5.1</title>
 <style>
 :root{
   --bg:#090b10;
@@ -67,6 +67,23 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
 .pairPanel.open{display:block}
 .pairPanel input{padding:8px 10px;border-radius:8px;border:1px solid rgba(0,194,255,0.35);background:#0b0c0d;color:#fff;font-size:14px;font-weight:700;letter-spacing:2px;outline:none;width:170px}
 .pairPanel input:focus{border-color:var(--accent)}
+.rotGroup{display:inline-flex;gap:4px;align-items:center}
+.rotBtn{background:rgba(255,255,255,0.03);border:1px solid var(--card-border);color:#94a3b8;border-radius:8px;padding:3px 6px;cursor:pointer;display:inline-flex;flex-direction:column;align-items:center;gap:1px;font-size:10px;font-weight:700;line-height:1;transition:0.15s}
+.rotBtn:hover{background:rgba(255,255,255,0.08);color:#fff}
+.rotBtn.active{border-color:var(--accent);background:rgba(0,194,255,0.16);color:var(--accent);box-shadow:0 0 8px rgba(0,194,255,0.22)}
+.albBar{margin-top:8px;padding:8px 10px;background:#0b0d13;border:1px solid var(--card-border);border-radius:10px;display:flex;flex-direction:column;gap:6px}
+.albRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.albPills{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.albPill{background:rgba(255,255,255,0.04);border:1px solid var(--card-border);color:#cbd5e1;padding:4px 9px;border-radius:999px;font-size:11.5px;font-weight:600;cursor:pointer;transition:0.15s;user-select:none}
+.albPill:hover{background:rgba(255,255,255,0.09);color:#fff}
+.albPill.active{border-color:var(--accent);background:rgba(0,194,255,0.16);color:var(--accent)}
+.albPill.playing{box-shadow:0 0 0 1px #34d399}
+.albPill.dropTarget{border:1px dashed var(--accent);background:rgba(0,194,255,0.28);transform:scale(1.04)}
+.albNote{font-size:10.5px;color:var(--muted)}
+.albBtnSm{padding:4px 8px;font-size:11.5px;flex:0 0 auto;border-radius:8px}
+.galleryItem.dim{opacity:0.45}
+.galleryItem .albChk{position:absolute;top:3px;left:3px;background:rgba(15,23,42,0.82);color:#cbd5e1;border:1px solid rgba(255,255,255,0.25);width:20px;height:20px;border-radius:50%;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:3;padding:0}
+.galleryItem .albChk.in{background:rgba(0,194,255,0.92);color:#021223;border-color:var(--accent);font-weight:800}
 </style>
 </head>
 <body>
@@ -74,7 +91,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
   <div class="header">
     <div class="hTitle">
       <span>📸 Story Editor</span>
-      <span class="badge">V2.6 Ultimate</span>
+      <span class="badge">v2.5.1</span>
     </div>
     <div class="topbar">
       <div class="bright-wrap">
@@ -83,7 +100,8 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
       </div>
       <div class="badge" id="apBadge">AP: <b>ESP32S2_Frame</b></div>
       <button id="pairToggleBtn" class="langBtn" title="Ghép đôi mã PIN bảo mật">🔐 PIN</button>
-      <button id="qrShowBtn" class="langBtn" title="Hiện mã QR kết nối lên màn hình">📱 QR</button>
+      <button id="qrShowBtn" class="langBtn" title="Hiện mã QR kết nối App lên màn hình">📱 QR</button>
+      <button id="qrWifiBtn" class="langBtn" title="Hiện mã QR Wi-Fi lên màn hình">📶 QR Wi-Fi</button>
       <button id="wifiToggleBtn" class="langBtn">📶 Wi-Fi</button>
       <button id="langBtn" class="langBtn">EN</button>
     </div>
@@ -103,7 +121,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
 
   <div id="wifiPanel" class="wifiPanel">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-      <div id="wifiTitle" style="font-size:13px;font-weight:700">📶 Kết nối Wi-Fi nhà & mDNS (http://photoframe.local)</div>
+      <div id="wifiTitle" style="font-size:13px;font-weight:700">📶 Kết nối Wi-Fi & mDNS (http://photoframe.local)</div>
       <div id="wifiStatusText" class="small">Đang kiểm tra trạng thái...</div>
     </div>
     <div class="wifiGrid">
@@ -119,28 +137,33 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
 
     <hr style="border:none;border-top:1px solid var(--card-border);margin:12px 0">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-      <div style="font-size:12.5px;font-weight:700">🖥️ Màn hình, Pin, Ngủ đêm & OTA (<span id="fwVerText">v2.3.0</span>)</div>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div style="font-size:12.5px;font-weight:700"><span id="settingsTitle">🖥️ Màn hình, Pin, Ngủ đêm & OTA</span> (<span id="fwVerText">v2.5.1</span>)</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <div id="batStatusText" class="small">🔋 Pin: --</div>
+        <button id="batCalibBtn" class="btn ghost" style="flex:0 0 auto;padding:3px 8px;font-size:11px">📏 Calib</button>
         <div id="ntpTimeText" class="small">NTP: --:--</div>
       </div>
     </div>
     <div class="row" style="flex-wrap:wrap;align-items:center;margin-top:8px">
-      <span class="small">Xoay:</span>
-      <select id="rotSel" class="miniSelect">
-        <option value="0">0°</option>
-        <option value="90">90°</option>
-        <option value="180">180°</option>
-        <option value="270">270°</option>
+      <span id="rotLabel" class="small">Xoay:</span>
+      <div id="rotGroup" class="rotGroup" role="group" aria-label="Rotation"></div>
+      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
+        <input id="clockChk" type="checkbox"> <span id="clockLabel">Đồng hồ góc</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
+        <input id="pwrSwitchChk" type="checkbox"> <span id="pwrSwitchLabel">🔌 Nút gạt (GPIO3)</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
+        <input id="ecoChk" type="checkbox"> <span id="ecoLabel">🔋 Eco Wi-Fi</span>
+      </label>
+      <select id="ecoMinSel" class="miniSelect" title="Tự tắt Wi-Fi khi rảnh">
+        <option value="3">3p</option>
+        <option value="5" selected>5p</option>
+        <option value="10">10p</option>
+        <option value="15">15p</option>
       </select>
       <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
-        <input id="clockChk" type="checkbox"> Đồng hồ góc
-      </label>
-      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
-        <input id="pwrSwitchChk" type="checkbox"> 🔌 Nút gạt (GPIO3)
-      </label>
-      <label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-transform:none;font-size:12px;color:#cbd5e1">
-        <input id="nightChk" type="checkbox"> 🌙 Ngủ đêm
+        <input id="nightChk" type="checkbox"> <span id="nightLabel">🌙 Ngủ đêm</span>
       </label>
       <input id="nightStartIn" type="time" value="23:00" class="miniSelect">
       <span class="small">→</span>
@@ -259,6 +282,20 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;back
         <button id="refreshGalleryBtn" class="btn ghost" style="padding:5px 10px;font-size:12px;flex:0 0 auto">↻ Làm mới</button>
       </div>
     </div>
+    <div id="albBar" class="albBar">
+      <div class="albRow">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span id="albTitle" style="font-size:11.5px;font-weight:700;color:#e2e8f0">📚 Album</span>
+          <span id="albNote" class="albNote">Dùng chung kho ảnh — 0 KB nhân bản</span>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+          <button id="albAddBtn" class="btn ghost albBtnSm" type="button">+ Album</button>
+          <button id="albAssignBtn" class="btn ghost albBtnSm" type="button" style="display:none">+ Ảnh đang xem</button>
+          <button id="albDelBtn" class="btn danger albBtnSm" type="button" style="display:none">🗑</button>
+        </div>
+      </div>
+      <div id="albPills" class="albPills"></div>
+    </div>
     <div id="galleryList" class="galleryList"></div>
   </div>
 </div>
@@ -285,7 +322,8 @@ const strings = {
     slideshowOn: "■ Stop slideshow",
     slideshowOff: "▶ Slideshow",
     slideRandom: "🔀 Shuffle",
-    wifiTitle: "📶 Home Wi-Fi & mDNS (http://photoframe.local)",
+    wifiTitle: "📶 Wi-Fi & mDNS (http://photoframe.local)",
+    wifiChecking: "Checking status...",
     wifiScanOpt: "-- Click Scan Wi-Fi or type SSID --",
     wifiScanBtn: "🔍 Scan Wi-Fi",
     wifiSaveBtn: "💾 Save & Connect",
@@ -309,7 +347,45 @@ const strings = {
     pairLocked: "🔒 Frame is locked — enter 6-digit PIN to unlock Web Studio",
     pairReady: "✅ Browser paired and authorized",
     pairInvalidPin: "Please enter the 6-digit PIN shown on the frame!",
-    pairSuccess: "✅ Paired! Key saved to this browser."
+    pairSuccess: "✅ Paired! Key saved to this browser.",
+    qrAppTitle: "Show App pairing QR on frame",
+    qrWifiBtn: "📶 QR Wi-Fi",
+    qrWifiTitle: "Show Wi-Fi QR on frame",
+    rotLabel: "Rotate:",
+    albTitle: "📚 Albums",
+    albNote: "Shared photo store — 0 KB duplicated",
+    albAll: "All",
+    albAdd: "+ Album",
+    albAddPrompt: "New album name (max 24 chars):",
+    albMax: "Max 12 albums.",
+    albMaxPhotos: "Max 64 photos per album.",
+    albDelConfirm: "Delete album ",
+    albAssignAdd: "+ Active",
+    albAssignRem: "✓ Active",
+    albPlay: "▶ Play album",
+    albDup: "Photo is already in this album.",
+    albTooLarge: "Album data exceeds 8 KB limit.",
+    albDropHint: "Drag photos onto an album pill",
+    albToggleAdd: "Add to album",
+    albToggleRem: "Remove from album",
+    batNa: "🔋 Battery: N/A",
+    delBtnTitle: "Delete photo",
+    refreshBtn: "↻ Refresh",
+    saveSetBtn: "💾 Save settings",
+    otaBtn: "🚀 Flash OTA (.bin)",
+    brightTitle: "Brightness",
+    pairToggleTitle: "Security PIN pairing",
+    canvasHint: "Choose an image to begin...",
+    setTitle: "🖥️ Display, Battery, Night & OTA",
+    clockLbl: "Corner clock",
+    pwrLbl: "🔌 Switch (GPIO3)",
+    ecoTitle: "Auto Wi-Fi sleep",
+    ecoUnit: "m",
+    nightLbl: "🌙 Night mode",
+    nightBrightTitle: "Night brightness",
+    slideSecTitle: "Slide interval",
+    textPh: "Enter caption...",
+    fonts: ["Sans (Default)", "Serif (Classic)", "Mono (Tech)", "Handwriting"]
   },
   vi: {
     chooseFile: "Chọn file ảnh (jpg/png/webp)",
@@ -330,15 +406,16 @@ const strings = {
     slideshowOn: "■ Dừng chiếu",
     slideshowOff: "▶ Trình chiếu",
     slideRandom: "🔀 Ngẫu nhiên",
-    wifiTitle: "📶 Kết nối Wi-Fi nhà & mDNS (http://photoframe.local)",
+    wifiTitle: "📶 Kết nối Wi-Fi & mDNS (http://photoframe.local)",
+    wifiChecking: "Đang kiểm tra trạng thái...",
     wifiScanOpt: "-- Bấm Quét mạng hoặc tự nhập tên --",
     wifiScanBtn: "🔍 Quét mạng",
     wifiSaveBtn: "💾 Lưu & Kết nối",
     wifiClearBtn: "✕ Quên Wi-Fi",
     wifiSsidPh: "Tên Wi-Fi (SSID)",
     wifiPassPh: "Mật khẩu Wi-Fi",
-    wifiConnecting: "Đang thử kết nối Wi-Fi nhà... Đợi khoảng 8 giây",
-    wifiCleared: "Đã xóa Wi-Fi nhà (Chỉ chạy AP của khung).",
+    wifiConnecting: "Đang thử kết nối Wi-Fi... Đợi khoảng 8 giây",
+    wifiCleared: "Đã xóa Wi-Fi (Chỉ chạy AP của khung).",
     storagePrefix: "Bộ nhớ: ",
     storagePhotos: " ảnh",
     noPhotos: "Chưa có ảnh nào trên khung. Hãy tải lên ảnh đầu tiên!",
@@ -354,13 +431,59 @@ const strings = {
     pairLocked: "🔒 Khung ảnh đã khóa bảo mật — nhập PIN 6 số để mở khóa Web",
     pairReady: "✅ Trình duyệt này đã được cấp quyền",
     pairInvalidPin: "Vui lòng nhập đủ mã PIN 6 chữ số hiện trên màn hình khung ảnh!",
-    pairSuccess: "✅ Ghép đôi thành công! Đã lưu khóa bảo mật trên trình duyệt."
+    pairSuccess: "✅ Ghép đôi thành công! Đã lưu khóa bảo mật trên trình duyệt.",
+    qrAppTitle: "Hiện mã QR kết nối App lên màn hình",
+    qrWifiBtn: "📶 QR Wi-Fi",
+    qrWifiTitle: "Hiện mã QR Wi-Fi lên màn hình",
+    rotLabel: "Xoay:",
+    albTitle: "📚 Album",
+    albNote: "Dùng chung kho ảnh — 0 KB nhân bản",
+    albAll: "Tất cả",
+    albAdd: "+ Album",
+    albAddPrompt: "Tên album mới (tối đa 24 ký tự):",
+    albMax: "Tối đa 12 album.",
+    albMaxPhotos: "Tối đa 64 ảnh mỗi album.",
+    albDelConfirm: "Xóa album ",
+    albAssignAdd: "+ Ảnh đang xem",
+    albAssignRem: "✓ Bỏ ảnh đang xem",
+    albPlay: "▶ Chiếu album",
+    albDup: "Ảnh đã có trong album này.",
+    albTooLarge: "Dữ liệu album vượt giới hạn 8 KB.",
+    albDropHint: "Kéo thả ảnh vào thẻ album",
+    albToggleAdd: "Thêm vào album",
+    albToggleRem: "Bỏ khỏi album",
+    batNa: "🔋 Pin: Chưa gắn",
+    delBtnTitle: "Xóa ảnh này",
+    refreshBtn: "↻ Làm mới",
+    saveSetBtn: "💾 Lưu cài đặt",
+    otaBtn: "🚀 Nạp OTA (.bin)",
+    brightTitle: "Độ sáng",
+    pairToggleTitle: "Ghép đôi mã PIN bảo mật",
+    canvasHint: "Chọn ảnh để bắt đầu...",
+    setTitle: "🖥️ Màn hình, Pin, Ngủ đêm & OTA",
+    clockLbl: "Đồng hồ góc",
+    pwrLbl: "🔌 Nút gạt (GPIO3)",
+    ecoTitle: "Tự tắt Wi-Fi khi rảnh",
+    ecoUnit: "p",
+    nightLbl: "🌙 Ngủ đêm",
+    nightBrightTitle: "Độ sáng ban đêm",
+    slideSecTitle: "Thời gian chuyển ảnh",
+    textPh: "Nhập văn bản...",
+    fonts: ["Sans (Mặc định)", "Serif (Cổ điển)", "Mono (Kỹ thuật)", "Handwriting (Viết tay)"]
   }
 };
 let lang = 'vi';
+let langSyncing = false;
+let wifiStatusLoaded = false;
 let isSlideshowActive = false;
 let isSlideRandom = false;
 let isAuthLocked = false;
+let selectedRot = 0;
+let albums = [];
+let activeAlbumId = '';
+let selectedAlbumId = '';
+let galleryItems = [];
+let activePhotoName = '';
 
 // Device key persistence & authenticated fetch
 const WEB_KEY_STORAGE = 'pf_web_key';
@@ -403,6 +526,7 @@ const pairStatusText = document.getElementById('pairStatusText');
 const pairPinInput = document.getElementById('pairPinInput');
 const pairSubmitBtn = document.getElementById('pairSubmitBtn');
 const qrShowBtn = document.getElementById('qrShowBtn');
+const qrWifiBtn = document.getElementById('qrWifiBtn');
 const wifiToggleBtn = document.getElementById('wifiToggleBtn');
 const wifiPanel = document.getElementById('wifiPanel');
 const wifiTitle = document.getElementById('wifiTitle');
@@ -438,6 +562,12 @@ const redoBtn = document.getElementById('redoBtn');
 const galleryList = document.getElementById('galleryList');
 const galleryTitle = document.getElementById('galleryTitle');
 const refreshGalleryBtn = document.getElementById('refreshGalleryBtn');
+const albTitle = document.getElementById('albTitle');
+const albNote = document.getElementById('albNote');
+const albPills = document.getElementById('albPills');
+const albAddBtn = document.getElementById('albAddBtn');
+const albAssignBtn = document.getElementById('albAssignBtn');
+const albDelBtn = document.getElementById('albDelBtn');
 const slideshowBtn = document.getElementById('slideshowBtn');
 const slideSecSel = document.getElementById('slideSecSel');
 const slideRandomBtn = document.getElementById('slideRandomBtn');
@@ -446,10 +576,14 @@ const storageText = document.getElementById('storageText');
 const storageFill = document.getElementById('storageFill');
 const fwVerText = document.getElementById('fwVerText');
 const batStatusText = document.getElementById('batStatusText');
+const batCalibBtn = document.getElementById('batCalibBtn');
 const ntpTimeText = document.getElementById('ntpTimeText');
-const rotSel = document.getElementById('rotSel');
+const rotLabel = document.getElementById('rotLabel');
+const rotGroup = document.getElementById('rotGroup');
 const clockChk = document.getElementById('clockChk');
 const pwrSwitchChk = document.getElementById('pwrSwitchChk');
+const ecoChk = document.getElementById('ecoChk');
+const ecoMinSel = document.getElementById('ecoMinSel');
 const nightChk = document.getElementById('nightChk');
 const nightStartIn = document.getElementById('nightStartIn');
 const nightEndIn = document.getElementById('nightEndIn');
@@ -461,11 +595,81 @@ const otaProgressWrap = document.getElementById('otaProgressWrap');
 const otaStatusText = document.getElementById('otaStatusText');
 const otaProgressFill = document.getElementById('otaProgressFill');
 
+function renderRotButtons() {
+  rotGroup.innerHTML = '';
+  [0, 90, 180, 270].forEach(deg => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rotBtn' + (selectedRot === deg ? ' active' : '');
+    b.title = deg + '°';
+    b.setAttribute('aria-pressed', selectedRot === deg ? 'true' : 'false');
+    b.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><g transform="rotate(${deg} 12 12)"><rect x="4" y="4" width="16" height="16" rx="2.5"/><line x1="5.5" y1="7" x2="18.5" y2="7" stroke-width="2.4" stroke-linecap="round"/><path d="M9.2 15.1a3.2 3.2 0 1 1 5.7-.3" stroke-width="1.4" stroke-linecap="round"/><path d="M13.3 14.1l1.7.9.5-1.9" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g></svg><span>${deg}°</span>`;
+    b.onclick = () => { selectedRot = deg; renderRotButtons(); };
+    rotGroup.appendChild(b);
+  });
+}
+
 function updateSlideshowButtonUI() {
-  slideshowBtn.textContent = isSlideshowActive ? strings[lang].slideshowOn : strings[lang].slideshowOff;
-  slideshowBtn.classList.toggle('on', isSlideshowActive);
-  slideRandomBtn.textContent = strings[lang].slideRandom;
+  const s = strings[lang];
+  const playingSel = isSlideshowActive && activeAlbumId === selectedAlbumId;
+  slideshowBtn.textContent = playingSel ? s.slideshowOn : (selectedAlbumId ? s.albPlay : s.slideshowOff);
+  slideshowBtn.classList.toggle('on', playingSel);
+  slideRandomBtn.textContent = s.slideRandom;
   slideRandomBtn.classList.toggle('on', isSlideRandom);
+}
+
+function getSelectedAlbum() {
+  return albums.find(a => a.id === selectedAlbumId) || null;
+}
+
+function renderAlbumsUI() {
+  const s = strings[lang];
+  albPills.innerHTML = '';
+
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = 'albPill' + (selectedAlbumId === '' ? ' active' : '') + (isSlideshowActive && activeAlbumId === '' ? ' playing' : '');
+  allBtn.textContent = `${s.albAll} (${galleryItems.length})`;
+  allBtn.onclick = () => { selectedAlbumId = ''; renderAlbumsUI(); renderGalleryItems(); updateSlideshowButtonUI(); };
+  albPills.appendChild(allBtn);
+
+  albums.forEach(alb => {
+    const p = document.createElement('button');
+    p.type = 'button';
+    const isAct = selectedAlbumId === alb.id;
+    const isPly = isSlideshowActive && activeAlbumId === alb.id;
+    p.className = 'albPill' + (isAct ? ' active' : '') + (isPly ? ' playing' : '');
+    p.title = s.albDropHint;
+    p.textContent = `${isPly ? '▶ ' : ''}${alb.name} (${(alb.photos || []).length})`;
+    p.onclick = () => {
+      selectedAlbumId = alb.id;
+      if (alb.slideSec) slideSecSel.value = String(alb.slideSec);
+      isSlideRandom = !!alb.random;
+      renderAlbumsUI();
+      renderGalleryItems();
+      updateSlideshowButtonUI();
+    };
+    p.ondragover = e => { e.preventDefault(); p.classList.add('dropTarget'); };
+    p.ondragleave = () => p.classList.remove('dropTarget');
+    p.ondrop = e => {
+      e.preventDefault();
+      p.classList.remove('dropTarget');
+      const name = e.dataTransfer ? e.dataTransfer.getData('text/plain') : '';
+      if (name) addPhotoToAlbum(alb.id, name);
+    };
+    albPills.appendChild(p);
+  });
+
+  const selAlb = getSelectedAlbum();
+  albDelBtn.style.display = selAlb ? '' : 'none';
+  if (selAlb && activePhotoName) {
+    const inAlb = (selAlb.photos || []).includes(activePhotoName);
+    albAssignBtn.style.display = '';
+    albAssignBtn.textContent = inAlb ? s.albAssignRem : s.albAssignAdd;
+    albAssignBtn.classList.toggle('on', inAlb);
+  } else {
+    albAssignBtn.style.display = 'none';
+  }
 }
 
 function applyLang() {
@@ -476,7 +680,9 @@ function applyLang() {
   panBtn.innerText = s.pan;
   resetViewBtn.innerText = s.resetView;
   document.getElementById('labelFont').innerText = s.font;
+  s.fonts.forEach((lbl, i) => { if (fontSel.options[i]) fontSel.options[i].text = lbl; });
   document.getElementById('labelText').innerText = s.text;
+  textInput.placeholder = s.textPh;
   document.getElementById('labelFontSize').innerText = s.fontSize;
   document.getElementById('labelTextColor').innerText = s.textColor;
   document.getElementById('labelTextBg').innerText = s.textBg;
@@ -484,7 +690,28 @@ function applyLang() {
   uploadBtn.innerText = s.upload;
   doCropBtn.innerText = s.preview;
   galleryTitle.innerText = s.galleryHeader;
+  slideSecSel.title = s.slideSecTitle;
+  refreshGalleryBtn.innerText = s.refreshBtn;
+  saveSettingsBtn.innerText = s.saveSetBtn;
+  otaUploadBtn.innerText = s.otaBtn;
+  brightSlider.title = s.brightTitle;
+  pairToggleBtn.title = s.pairToggleTitle;
+  qrShowBtn.title = s.qrAppTitle;
+  qrWifiBtn.innerText = s.qrWifiBtn;
+  qrWifiBtn.title = s.qrWifiTitle;
+  rotLabel.innerText = s.rotLabel;
+  document.getElementById('settingsTitle').innerText = s.setTitle;
+  document.getElementById('clockLabel').innerText = s.clockLbl;
+  document.getElementById('pwrSwitchLabel').innerText = s.pwrLbl;
+  document.getElementById('nightLabel').innerText = s.nightLbl;
+  ecoMinSel.title = s.ecoTitle;
+  Array.from(ecoMinSel.options).forEach(o => { o.text = o.value + s.ecoUnit; });
+  nightBrightSel.title = s.nightBrightTitle;
+  albTitle.innerText = s.albTitle;
+  albNote.innerText = s.albNote;
+  albAddBtn.innerText = s.albAdd;
   wifiTitle.innerText = s.wifiTitle;
+  if (!wifiStatusLoaded) wifiStatusText.innerText = s.wifiChecking;
   wifiScanBtn.innerText = s.wifiScanBtn;
   wifiSaveBtn.innerText = s.wifiSaveBtn;
   wifiClearBtn.innerText = s.wifiClearBtn;
@@ -501,8 +728,20 @@ function applyLang() {
   document.querySelector('.footerNote').innerText = s.previewNote;
   langBtn.innerText = (lang === 'en') ? 'VI' : 'EN';
   updateSlideshowButtonUI();
+  renderAlbumsUI();
+  if (!imgLoaded) redraw();
 }
-langBtn.addEventListener('click', ()=>{ lang = (lang === 'en') ? 'vi' : 'en'; applyLang(); refreshGallery(); });
+langBtn.addEventListener('click', async () => {
+  lang = (lang === 'en') ? 'vi' : 'en';
+  applyLang();
+  renderGalleryItems();
+  langSyncing = true;
+  try {
+    await apiFetch('/api/settings?lang=' + encodeURIComponent(lang), { method: 'POST' });
+  } catch (_) {}
+  finally { langSyncing = false; }
+  if (!isAuthLocked) refreshGallery(false);
+});
 
 // State
 let img = new Image();
@@ -635,8 +874,10 @@ function redraw() {
     ctx.fillRect(0, sel.y + sel.h, cw, ch - (sel.y + sel.h));
   } else {
     ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cw, ch);
-    ctx.fillStyle = '#888'; ctx.font = '16px system-ui, sans-serif'; ctx.textBaseline = 'top';
-    ctx.fillText('Chọn ảnh để bắt đầu...', 16, 16);
+    ctx.fillStyle = '#888'; ctx.font = '16px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(strings[lang].canvasHint, sel.x + sel.w / 2, sel.y + sel.h / 2);
+    ctx.textAlign = 'start'; ctx.textBaseline = 'top';
   }
 
   // Border
@@ -1053,6 +1294,10 @@ async function loadPublicInfo() {
     const res = await fetch('/api/info', { cache: 'no-store' });
     if (!res.ok) return;
     const info = await res.json();
+    if ((info.lang === 'vi' || info.lang === 'en') && !langSyncing && info.lang !== lang) {
+      lang = info.lang;
+      applyLang();
+    }
     const curAp = escHtml(info.apSsid || 'ESP32S2_Frame');
     if (info.staConnected && info.staIp) {
       apBadge.innerHTML = `📶 <b>${escHtml(info.staSsid)}</b> (${escHtml(info.staIp)})`;
@@ -1153,13 +1398,173 @@ uploadBtn.addEventListener('click', async ()=>{
   }, 'image/jpeg', 0.88);
 });
 
+// Albums & Gallery rendering
+function renderGalleryItems() {
+  const s = strings[lang];
+  galleryList.innerHTML = '';
+  if (!galleryItems.length) {
+    galleryList.innerHTML = `<div style="color:var(--muted);font-size:12px;grid-column:1/-1">${escHtml(s.noPhotos)}</div>`;
+    return;
+  }
+  const selAlb = getSelectedAlbum();
+  const albSet = selAlb ? new Set(selAlb.photos || []) : null;
+  const encodedKey = encodeURIComponent(getOrCreateWebKey());
+  galleryItems.forEach(item => {
+    const inAlb = albSet ? albSet.has(item.name) : true;
+    const card = document.createElement('div');
+    card.id = 'photoCard_' + encodeURIComponent(item.name);
+    card.className = 'galleryItem' + (item.name === activePhotoName ? ' active' : '') + (selAlb && !inAlb ? ' dim' : '');
+    card.draggable = true;
+    card.ondragstart = e => {
+      if (e.dataTransfer) {
+        e.dataTransfer.setData('text/plain', item.name);
+        e.dataTransfer.effectAllowed = 'copy';
+      }
+    };
+
+    const imgEl = document.createElement('img');
+    imgEl.loading = 'lazy';
+    imgEl.src = item.url + '&v=' + item.size + '&key=' + encodedKey;
+    imgEl.alt = item.name;
+
+    if (selAlb) {
+      const chk = document.createElement('button');
+      chk.type = 'button';
+      chk.className = 'albChk' + (inAlb ? ' in' : '');
+      chk.textContent = inAlb ? '✓' : '+';
+      chk.title = inAlb ? s.albToggleRem : s.albToggleAdd;
+      chk.onclick = e => {
+        e.stopPropagation();
+        togglePhotoInAlbum(selAlb.id, item.name);
+      };
+      card.appendChild(chk);
+    }
+
+    const del = document.createElement('button');
+    del.className = 'delBtn';
+    del.textContent = '✕';
+    del.title = s.delBtnTitle;
+    del.onclick = e => {
+      e.stopPropagation();
+      deletePhoto(item.name);
+    };
+
+    const caption = document.createElement('span');
+    caption.textContent = item.name.replace('/photo_', '');
+
+    card.append(imgEl, del, caption);
+    card.onclick = () => selectPhoto(item.name);
+    galleryList.appendChild(card);
+  });
+}
+
+async function refreshAlbums() {
+  try {
+    const res = await apiFetch('/api/albums', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    albums = Array.isArray(data.albums) ? data.albums : [];
+    activeAlbumId = typeof data.activeAlbumId === 'string' ? data.activeAlbumId : '';
+    if (selectedAlbumId && !albums.some(a => a.id === selectedAlbumId)) selectedAlbumId = '';
+    renderAlbumsUI();
+    renderGalleryItems();
+    updateSlideshowButtonUI();
+  } catch (_) {}
+}
+
+async function saveAlbums() {
+  const payload = JSON.stringify({ activeAlbumId, albums });
+  if (new Blob([payload]).size > 8192) {
+    alert(strings[lang].albTooLarge);
+    return false;
+  }
+  try {
+    const res = await apiFetch('/api/albums/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload
+    });
+    if (!res.ok) {
+      if (res.status !== 401) alert(await res.text());
+      return false;
+    }
+    const data = await res.json();
+    albums = Array.isArray(data.albums) ? data.albums : albums;
+    activeAlbumId = typeof data.activeAlbumId === 'string' ? data.activeAlbumId : '';
+    if (selectedAlbumId && !albums.some(a => a.id === selectedAlbumId)) selectedAlbumId = '';
+    renderAlbumsUI();
+    renderGalleryItems();
+    updateSlideshowButtonUI();
+    return true;
+  } catch (e) {
+    alert(strings[lang].connError + e);
+    return false;
+  }
+}
+
+async function addPhotoToAlbum(albumId, photoName) {
+  const alb = albums.find(a => a.id === albumId);
+  if (!alb) return;
+  if (!Array.isArray(alb.photos)) alb.photos = [];
+  if (alb.photos.includes(photoName)) {
+    alert(strings[lang].albDup);
+    return;
+  }
+  if (alb.photos.length >= 64) {
+    alert(strings[lang].albMaxPhotos);
+    return;
+  }
+  alb.photos.push(photoName);
+  await saveAlbums();
+}
+
+async function togglePhotoInAlbum(albumId, photoName) {
+  const alb = albums.find(a => a.id === albumId);
+  if (!alb) return;
+  if (!Array.isArray(alb.photos)) alb.photos = [];
+  const idx = alb.photos.indexOf(photoName);
+  if (idx >= 0) alb.photos.splice(idx, 1);
+  else {
+    if (alb.photos.length >= 64) { alert(strings[lang].albMaxPhotos); return; }
+    alb.photos.push(photoName);
+  }
+  await saveAlbums();
+}
+
+albAddBtn.addEventListener('click', async () => {
+  if (albums.length >= 12) { alert(strings[lang].albMax); return; }
+  const raw = prompt(strings[lang].albAddPrompt);
+  if (raw === null) return;
+  const name = raw.trim().slice(0, 24);
+  if (!name) return;
+  const id = 'a' + Date.now().toString(36).slice(-5);
+  albums.push({ id, name, photos: [], slideSec: parseInt(slideSecSel.value, 10) || 5, random: !!isSlideRandom });
+  selectedAlbumId = id;
+  const ok = await saveAlbums();
+  if (!ok) { albums.pop(); selectedAlbumId = ''; renderAlbumsUI(); }
+});
+
+albAssignBtn.addEventListener('click', () => {
+  if (selectedAlbumId && activePhotoName) togglePhotoInAlbum(selectedAlbumId, activePhotoName);
+});
+
+albDelBtn.addEventListener('click', async () => {
+  const alb = getSelectedAlbum();
+  if (!alb) return;
+  if (!confirm(strings[lang].albDelConfirm + `"${alb.name}"?`)) return;
+  albums = albums.filter(a => a.id !== alb.id);
+  if (activeAlbumId === alb.id) activeAlbumId = '';
+  selectedAlbumId = '';
+  await saveAlbums();
+});
+
 // Gallery & Status
-async function refreshGallery() {
+async function refreshGallery(withAlbums = true) {
   try {
     const res = await apiFetch('/api/gallery', {cache:'no-store'});
     if (res.status === 401) {
       storageText.innerText = strings[lang].pairLocked;
-      galleryList.innerHTML = `<div style="color:#fcd34d;font-size:12px;grid-column:1/-1">${strings[lang].pairLocked}</div>`;
+      galleryList.innerHTML = `<div style="color:#fcd34d;font-size:12px;grid-column:1/-1">${escHtml(strings[lang].pairLocked)}</div>`;
       await loadPublicInfo();
       return;
     }
@@ -1170,12 +1575,20 @@ async function refreshGallery() {
     pairStatusText.innerText = strings[lang].pairReady;
 
     const data = await res.json();
-    galleryList.innerHTML = '';
+    if ((data.lang === 'vi' || data.lang === 'en') && !langSyncing && data.lang !== lang) {
+      lang = data.lang;
+      applyLang();
+    }
+    if (typeof data.activeAlbumId === 'string') activeAlbumId = data.activeAlbumId;
+
+    galleryItems = Array.isArray(data.items) ? data.items : [];
+    const activeItem = galleryItems.find(it => it.active);
+    activePhotoName = activeItem ? activeItem.name : '';
 
     const usedKB = Math.round(data.used / 1024);
     const totalKB = Math.round(data.total / 1024);
-    const pct = Math.round((data.used / data.total) * 100);
-    storageText.innerText = `${strings[lang].storagePrefix}${usedKB} KB / ${totalKB} KB (${data.items.length}${strings[lang].storagePhotos})`;
+    const pct = data.total ? Math.round((data.used / data.total) * 100) : 0;
+    storageText.innerText = `${strings[lang].storagePrefix}${usedKB} KB / ${totalKB} KB (${galleryItems.length}${strings[lang].storagePhotos})`;
     storageFill.style.width = pct + '%';
 
     brightSlider.value = data.brightness;
@@ -1185,14 +1598,21 @@ async function refreshGallery() {
     updateSlideshowButtonUI();
 
     if (data.fwVersion) fwVerText.textContent = 'v' + data.fwVersion;
-    if (typeof data.rotation !== 'undefined') rotSel.value = String(data.rotation);
+    if (typeof data.rotation !== 'undefined') {
+      selectedRot = parseInt(data.rotation, 10) || 0;
+      renderRotButtons();
+    }
     clockChk.checked = !!data.clockOverlay;
     pwrSwitchChk.checked = !!data.pwrSwitch;
+    ecoChk.checked = !!data.ecoMode;
+    if (typeof data.ecoMin !== 'undefined') ecoMinSel.value = String(data.ecoMin);
     nightChk.checked = !!data.nightMode;
     if (data.batConnected) {
       batStatusText.textContent = `🔋 ${data.batPct}% (${(data.batMv / 1000).toFixed(2)}V)`;
+      batCalibBtn.disabled = false;
     } else {
-      batStatusText.textContent = '🔋 Pin: Chưa gắn';
+      batStatusText.textContent = strings[lang].batNa;
+      batCalibBtn.disabled = true;
     }
     if (typeof data.nightStartMin === 'number') {
       const h = String(Math.floor(data.nightStartMin / 60)).padStart(2, '0');
@@ -1212,67 +1632,41 @@ async function refreshGallery() {
       : 'NTP: --:--';
 
     if (typeof data.staConnected !== 'undefined') {
+      wifiStatusLoaded = true;
       const curAp = escHtml(data.apSsid || 'ESP32S2_Frame');
       const safeSsid = escHtml(data.staSsid);
       const safeIp = escHtml(data.staIp);
       if (data.staConnected && data.staIp) {
         apBadge.innerHTML = `📶 <b>${safeSsid}</b> (${safeIp})`;
-        wifiStatusText.innerHTML = `✅ Đã kết nối: <b>${safeSsid}</b> — IP: <b>${safeIp}</b> — <a href="http://photoframe.local" style="color:var(--accent)">http://photoframe.local</a>`;
+        wifiStatusText.innerHTML = `✅ ${lang === 'vi' ? 'Đã kết nối' : 'Connected'}: <b>${safeSsid}</b> — IP: <b>${safeIp}</b> — <a href="http://photoframe.local" style="color:var(--accent)">http://photoframe.local</a>`;
       } else if (data.staSsid) {
         apBadge.innerHTML = `AP: <b>${curAp}</b>`;
-        wifiStatusText.innerHTML = `⚠️ Chưa kết nối được <b>${safeSsid}</b> (Đang phát AP <b>${curAp}</b> - 192.168.4.1)`;
+        wifiStatusText.innerHTML = `⚠️ ${lang === 'vi' ? 'Chưa kết nối được' : 'Failed to join'} <b>${safeSsid}</b> (AP <b>${curAp}</b>)`;
       } else {
         apBadge.innerHTML = `AP: <b>${curAp}</b>`;
-        wifiStatusText.innerHTML = `Đang chạy chế độ AP độc lập (<b>${curAp}</b> - 192.168.4.1)`;
+        wifiStatusText.innerHTML = `${lang === 'vi' ? 'Đang chạy chế độ AP độc lập' : 'Standalone AP mode'} (<b>${curAp}</b>)`;
       }
       if (!wifiSsidInput.value && data.staSsid) wifiSsidInput.value = data.staSsid;
     }
 
-    if (!data.items.length) {
-      galleryList.innerHTML = `<div style="color:var(--muted);font-size:12px;grid-column:1/-1">${strings[lang].noPhotos}</div>`;
-      return;
-    }
-
-    const encodedKey = encodeURIComponent(getOrCreateWebKey());
-    data.items.forEach(item => {
-      const card = document.createElement('div');
-      card.id = 'photoCard_' + encodeURIComponent(item.name);
-      card.className = 'galleryItem' + (item.active ? ' active' : '');
-
-      const imgEl = document.createElement('img');
-      imgEl.loading = 'lazy';
-      imgEl.src = item.url + '&v=' + item.size + '&key=' + encodedKey;
-      imgEl.alt = item.name;
-
-      const del = document.createElement('button');
-      del.className = 'delBtn';
-      del.innerHTML = '✕';
-      del.title = (lang === 'vi' ? 'Xóa ảnh này' : 'Delete photo');
-      del.onclick = (e) => {
-        e.stopPropagation();
-        deletePhoto(item.name);
-      };
-
-      const caption = document.createElement('span');
-      caption.textContent = item.name.replace('/photo_', '');
-
-      card.append(imgEl, del, caption);
-      card.onclick = () => selectPhoto(item.name);
-      galleryList.appendChild(card);
-    });
+    renderAlbumsUI();
+    renderGalleryItems();
+    if (withAlbums) await refreshAlbums();
   } catch (err) {
-    storageText.innerText = 'Lỗi nạp danh sách: ' + err.message;
+    storageText.innerText = strings[lang].connError + err.message;
   }
 }
 
 // Select photo instantly in client DOM
 async function selectPhoto(name) {
+  activePhotoName = name;
   document.querySelectorAll('.galleryItem').forEach(el => el.classList.remove('active'));
   const target = document.getElementById('photoCard_' + encodeURIComponent(name));
   if (target) target.classList.add('active');
+  renderAlbumsUI();
   try {
     const res = await apiFetch('/api/select?name=' + encodeURIComponent(name), { method:'POST' });
-    if (!res.ok && res.status !== 401) alert('Không thể chọn ảnh');
+    if (!res.ok && res.status !== 401) alert(strings[lang].connError + res.status);
   } catch (err) {
     alert(strings[lang].connError + err);
   }
@@ -1283,8 +1677,10 @@ async function deletePhoto(name) {
   if (!confirm(strings[lang].deleteConfirm + `${name}?`)) return;
   try {
     const res = await apiFetch('/api/delete?name=' + encodeURIComponent(name), { method:'POST' });
-    if (res.ok) await refreshGallery();
-    else if (res.status !== 401) alert('Không thể xóa ảnh: ' + (await res.text()));
+    if (res.ok) {
+      albums.forEach(a => { if (Array.isArray(a.photos)) a.photos = a.photos.filter(p => p !== name); });
+      await refreshGallery(true);
+    } else if (res.status !== 401) alert(strings[lang].deleteError + (await res.text()));
   } catch (e) {
     alert(strings[lang].deleteError + e);
   }
@@ -1303,13 +1699,17 @@ brightSlider.addEventListener('change', e => {
 
 // Slideshow toggle & settings
 slideshowBtn.addEventListener('click', async () => {
-  const nextState = isSlideshowActive ? '0' : '1';
+  const stopping = isSlideshowActive && activeAlbumId === selectedAlbumId;
+  const nextState = stopping ? '0' : '1';
+  const albParam = stopping ? '' : `&album=${encodeURIComponent(selectedAlbumId)}`;
   try {
-    const res = await apiFetch(`/api/slideshow?state=${nextState}&sec=${slideSecSel.value}&random=${isSlideRandom ? 1 : 0}`, { method:'POST' });
+    const res = await apiFetch(`/api/slideshow?state=${nextState}&sec=${slideSecSel.value}&random=${isSlideRandom ? 1 : 0}${albParam}`, { method:'POST' });
     const msg = await res.text();
     if (res.ok) {
-      isSlideshowActive = !isSlideshowActive;
+      isSlideshowActive = !stopping;
+      if (!stopping) activeAlbumId = selectedAlbumId;
       updateSlideshowButtonUI();
+      renderAlbumsUI();
     } else if (res.status !== 401) {
       alert(msg);
     }
@@ -1317,6 +1717,11 @@ slideshowBtn.addEventListener('click', async () => {
 });
 
 slideSecSel.addEventListener('change', async () => {
+  const selAlb = getSelectedAlbum();
+  if (selAlb) {
+    selAlb.slideSec = parseInt(slideSecSel.value, 10) || 5;
+    await saveAlbums();
+  }
   try {
     await apiFetch(`/api/slideshow?sec=${slideSecSel.value}`, { method:'POST' });
   } catch(e) {}
@@ -1325,12 +1730,17 @@ slideSecSel.addEventListener('change', async () => {
 slideRandomBtn.addEventListener('click', async () => {
   isSlideRandom = !isSlideRandom;
   updateSlideshowButtonUI();
+  const selAlb = getSelectedAlbum();
+  if (selAlb) {
+    selAlb.random = isSlideRandom;
+    await saveAlbums();
+  }
   try {
     await apiFetch(`/api/slideshow?random=${isSlideRandom ? 1 : 0}`, { method:'POST' });
   } catch(e) {}
 });
 
-// Home Wi-Fi & mDNS Panel
+// Wi-Fi & mDNS Panel
 wifiToggleBtn.addEventListener('click', () => {
   wifiPanel.classList.toggle('open');
 });
@@ -1338,6 +1748,12 @@ wifiToggleBtn.addEventListener('click', () => {
 qrShowBtn.addEventListener('click', async () => {
   try {
     await apiFetch('/api/qr?mode=app', { method:'POST' });
+  } catch(e) { alert(strings[lang].connError + e); }
+});
+
+qrWifiBtn.addEventListener('click', async () => {
+  try {
+    await apiFetch('/api/qr?mode=wifi', { method:'POST' });
   } catch(e) { alert(strings[lang].connError + e); }
 });
 
@@ -1405,7 +1821,7 @@ wifiClearBtn.addEventListener('click', async () => {
   }
 });
 
-refreshGalleryBtn.addEventListener('click', refreshGallery);
+refreshGalleryBtn.addEventListener('click', () => refreshGallery(true));
 
 function parseHmToMin(hm, fallbackMin) {
   const parts = String(hm || '').split(':');
@@ -1416,13 +1832,43 @@ function parseHmToMin(hm, fallbackMin) {
   return Math.max(0, Math.min(1439, h * 60 + m));
 }
 
+batCalibBtn.addEventListener('click', async () => {
+  const input = prompt('Nhập điện áp thực tế đo bằng đồng hồ trên 2 cực pin (Volt, VD: 3.92) hoặc nhập 0 để về mặc định:');
+  if (input === null) return;
+  const v = parseFloat(String(input).replace(',', '.').trim());
+  if (isNaN(v) || (v !== 0 && (v < 3.0 || v > 4.5))) {
+    alert('Giá trị không hợp lệ! Nhập trong khoảng 3.00 - 4.50V (hoặc 0 để reset).');
+    return;
+  }
+  const mv = (v === 0) ? 0 : Math.round(v * 1000);
+  batCalibBtn.disabled = true;
+  try {
+    const fd = new URLSearchParams();
+    fd.append('batCalMv', String(mv));
+    const res = await apiFetch('/api/settings', { method: 'POST', body: fd });
+    if (res.ok) {
+      await refreshGallery();
+      alert('✅ Đã hiệu chuẩn điện áp pin thành công!');
+    } else if (res.status !== 401) {
+      alert(await res.text());
+    }
+  } catch (e) {
+    alert(strings[lang].connError + e);
+  } finally {
+    batCalibBtn.disabled = false;
+  }
+});
+
 saveSettingsBtn.addEventListener('click', async () => {
   saveSettingsBtn.disabled = true;
   try {
     const fd = new URLSearchParams();
-    fd.append('rot', rotSel.value);
+    fd.append('rot', String(selectedRot));
+    fd.append('lang', lang);
     fd.append('clock', clockChk.checked ? '1' : '0');
     fd.append('pwrSwitch', pwrSwitchChk.checked ? '1' : '0');
+    fd.append('ecoMode', ecoChk.checked ? '1' : '0');
+    fd.append('ecoMin', ecoMinSel.value);
     fd.append('night', nightChk.checked ? '1' : '0');
     fd.append('nightStartMin', String(parseHmToMin(nightStartIn.value, 1380)));
     fd.append('nightEndMin', String(parseHmToMin(nightEndIn.value, 390)));
@@ -1486,14 +1932,15 @@ otaUploadBtn.addEventListener('click', () => {
 // Auto-poll active photo & Wi-Fi status while slideshow is running
 setInterval(() => {
   if (isSlideshowActive && !isAuthLocked && !document.hidden) {
-    refreshGallery();
+    refreshGallery(false);
   }
 }, 4000);
 
 // Initial setup
 fitImageToCanvas();
+renderRotButtons();
 applyLang();
-refreshGallery();
+refreshGallery(true);
 updateHistoryButtons();
 redraw();
 </script>

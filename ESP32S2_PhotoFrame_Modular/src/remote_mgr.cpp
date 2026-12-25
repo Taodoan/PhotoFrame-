@@ -20,6 +20,7 @@ enum RemoteDlStatus {
 
 // Nhường CPU xen kẽ khi chờ socket TLS để GIF không khựng, nút BOOT và HTTP LAN vẫn phản hồi mượt
 static void remoteCooperativeYield() {
+  checkPowerSwitch();
   checkBootButton();
   if (dnsPortalRunning) {
     dnsServer.processNextRequest();
@@ -96,10 +97,13 @@ static String handleTelegramBotCommand(const String &cmdLine) {
   if (lower == "/start" || lower == "/help") {
     return "PhotoFrame v" + String(FW_VERSION) + ":\n"
            "/status - Trang thai khung\n"
+           "/next - Chuyen anh ke tiep\n"
+           "/prev - Quay lai anh truoc\n"
            "/bright <0-100> - Do sang\n"
            "/slide on|off - Trinh chieu\n"
            "/rot <0|90|180|270> - Xoay man\n"
-           "/night on|off - Ngu dem NTP";
+           "/night on|off - Ngu dem NTP\n"
+           "/reboot - Khoi dong lai khung";
   }
 
   if (lower == "/status") {
@@ -124,7 +128,36 @@ static String handleTelegramBotCommand(const String &cmdLine) {
            "Do sang: " + String(currentBrightness) + "% | Xoay: " + String((int)(displayRotation % 4) * 90) + " deg\n"
            "Slide: " + String(slideshowEnabled ? "ON" : "OFF") +
            " | Ngu dem: " + String(nightModeEnabled ? "ON" : "OFF") +
+           " | Eco: " + String(ecoModeEnabled ? (String(ecoIdleMin) + "p") : String("OFF")) +
            " | Gio: " + timeStr;
+  }
+
+  if (lower == "/next" || lower == "/prev") {
+    std::vector<String> photos = listPhotos();
+    if (photos.empty()) {
+      return "Khung hien chua co anh nao!";
+    }
+    size_t idx = 0;
+    for (size_t i = 0; i < photos.size(); ++i) {
+      if (photos[i] == activeFile) {
+        idx = i;
+        break;
+      }
+    }
+    size_t targetIdx = (lower == "/next")
+                           ? ((idx + 1) % photos.size())
+                           : ((idx + photos.size() - 1) % photos.size());
+    activeFile = photos[targetIdx];
+    pendingDisplayFile = activeFile;
+    triggerDisplayNow = true;
+    lastSlideshowAt = millis();
+    prefs.putString("active", activeFile);
+    return "Da chuyen anh: " + activeFile.substring(1);
+  }
+
+  if (lower == "/reboot") {
+    pendingRebootAt = millis() + 1200UL;
+    return "Dang khoi dong lai khung anh...";
   }
 
   if (lower.startsWith("/bright")) {

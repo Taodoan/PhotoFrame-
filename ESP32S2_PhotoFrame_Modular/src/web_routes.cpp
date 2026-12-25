@@ -35,28 +35,79 @@ static bool isKeyValid(const String &key) {
   return isKeyInNewlineListCore(pairedKeysRaw.c_str(), key.c_str());
 }
 
-static bool checkRequestAuthorized(bool isOtaEndpoint, String *outErrMsg = nullptr) {
+static bool isAuthorizedReadOnly(bool isOtaEndpoint) {
+  bool hasKeys = hasPairedKeys();
+  String k = server.hasHeader("X-Frame-Key") ? server.header("X-Frame-Key") : server.arg("key");
+  k.trim();
+  bool keyOk = hasKeys && isKeyValid(k);
+  bool directAp = (apRunning && WiFi.status() != WL_CONNECTED);
+  return isRequestAuthorizedCore(hasKeys, keyOk, directAp, isOtaEndpoint);
+}
+
+static bool checkRequestAuthorized(bool isOtaEndpoint, String *outErrMsg = nullptr, int *outHttpCode = nullptr) {
+  touchNetworkActivity();
+  uint32_t now = millis();
+  if (isAuthLockedNowCore(now, authLockedUntil)) {
+    uint32_t remainSec = ((authLockedUntil - now) + 999UL) / 1000UL;
+    if (outHttpCode) *outHttpCode = 429;
+    if (outErrMsg) {
+      *outErrMsg = "Tam khoa bao mat (qua nhieu yeu cau sai). Thu lai sau " +
+                   String((unsigned long)remainSec) + "s!";
+    }
+    return false;
+  }
+
   bool hasKeys = hasPairedKeys();
   String k = server.hasHeader("X-Frame-Key") ? server.header("X-Frame-Key") : server.arg("key");
   k.trim();
   bool keyOk = hasKeys && isKeyValid(k);
   bool directAp = (apRunning && WiFi.status() != WL_CONNECTED);
   bool ok = isRequestAuthorizedCore(hasKeys, keyOk, directAp, isOtaEndpoint);
-  if (!ok && outErrMsg != nullptr) {
+  if (ok) {
+    authFailCount = 0;
+    authFailWindowStart = 0;
+    if (outHttpCode) *outHttpCode = 200;
+    return true;
+  }
+
+  if (hasKeys || isOtaEndpoint) {
+    if (authFailWindowStart == 0 || (now - authFailWindowStart > AUTH_FAIL_WINDOW_MS)) {
+      authFailWindowStart = now;
+      authFailCount = 1;
+    } else if (authFailCount < 255) {
+      ++authFailCount;
+    }
+    if (authFailCount >= AUTH_MAX_FAILS) {
+      authLockedUntil = now + AUTH_LOCKOUT_MS;
+      authFailCount = 0;
+      authFailWindowStart = 0;
+      if (outHttpCode) *outHttpCode = 429;
+      if (outErrMsg) {
+        *outErrMsg = "Tam khoa bao mat 120s do thu sai Key qua nhieu lan!";
+      }
+      return false;
+    }
+  }
+
+  if (outHttpCode) *outHttpCode = 401;
+  if (outErrMsg != nullptr) {
     *outErrMsg = (isOtaEndpoint && !hasKeys)
                      ? "Unauthorized: Bắt buộc ghép đôi PIN/QR trước khi nạp Firmware OTA!"
                      : "Unauthorized: Pair via QR first";
   }
-  return ok;
+  return false;
 }
 
 static bool isAuthorizedRequest() {
-  if (checkRequestAuthorized(false)) return true;
-  server.send(401, "text/plain", "Unauthorized: Pair via QR first");
+  String errMsg;
+  int httpCode = 401;
+  if (checkRequestAuthorized(false, &errMsg, &httpCode)) return true;
+  server.send(httpCode, "text/plain; charset=utf-8", errMsg);
   return false;
 }
 
 static void handleRoot() {
+  touchNetworkActivity();
   Serial.printf("[HTTP] / from %s, heap=%u\n",
                 server.client().remoteIP().toString().c_str(), ESP.getFreeHeap());
   const size_t total = index_html_gz_len;
@@ -103,7 +154,7 @@ static void sendProbeText(const char *contentType, const char *body) {
 
 static void handleGallery() {
   if (!isAuthorizedRequest()) return;
-  std::vector<String> photos = listPhotos();
+  std::vector<PhotoMeta> photos = listPhotosWithSize();
   size_t totalBytes = LittleFS.totalBytes();
   size_t usedBytes = LittleFS.usedBytes();
   staConnected = (WiFi.status() == WL_CONNECTED && !apRunning);
@@ -118,13 +169,17 @@ static void handleGallery() {
   BatteryStatus bat = getCachedBatteryStatus(false);
   bool pwrLow = isPowerSwitchPinLow();
 
-  String json = "{";
+  String json;
+  json.reserve(512 + photos.size() * 96);
+  json += "{";
   json += "\"total\":" + String(totalBytes) + ",";
   json += "\"used\":" + String(usedBytes) + ",";
   json += "\"brightness\":" + String(currentBrightness) + ",";
   json += "\"slideshow\":" + String(slideshowEnabled ? "true" : "false") + ",";
   json += "\"slideSec\":" + String(slideshowSec) + ",";
   json += "\"slideRandom\":" + String(slideshowRandom ? "true" : "false") + ",";
+  json += "\"activeAlbumId\":\"" + jsonEscape(activeAlbumId) + "\",";
+  json += "\"lang\":\"" + String(uiLangEn ? "en" : "vi") + "\",";
   json += "\"fwVersion\":\"" + String(FW_VERSION) + "\",";
   json += "\"rotation\":" + String((int)(displayRotation % 4) * 90) + ",";
   json += "\"nightMode\":" + String(nightModeEnabled ? "true" : "false") + ",";
@@ -137,9 +192,13 @@ static void handleGallery() {
   json += "\"timeStr\":\"" + String(timeBuf) + "\",";
   json += "\"batConnected\":" + String(bat.connected ? "true" : "false") + ",";
   json += "\"batMv\":" + String(bat.milliVolts) + ",";
+  json += "\"batPinMv\":" + String(bat.rawPinMv) + ",";
+  json += "\"batRatio\":" + String(batDividerRatio, 4) + ",";
   json += "\"batPct\":" + String(bat.percent) + ",";
   json += "\"pwrSwitch\":" + String(powerSwitchArmed ? "true" : "false") + ",";
   json += "\"pwrPinLow\":" + String(pwrLow ? "true" : "false") + ",";
+  json += "\"ecoMode\":" + String(ecoModeEnabled ? "true" : "false") + ",";
+  json += "\"ecoMin\":" + String(ecoIdleMin) + ",";
   json += "\"staConnected\":" + String(staConnected ? "true" : "false") + ",";
   json += "\"apSsid\":\"" + jsonEscape(apSsid) + "\",";
   json += "\"staSsid\":\"" + jsonEscape(staSsid) + "\",";
@@ -147,12 +206,9 @@ static void handleGallery() {
   json += "\"items\":[";
   for (size_t i = 0; i < photos.size(); ++i) {
     if (i > 0) json += ",";
-    String p = photos[i];
-    size_t fSize = 0;
-    File f = LittleFS.open(p, "r");
-    if (f) { fSize = f.size(); f.close(); }
+    const String &p = photos[i].name;
     bool isAnim = p.endsWith(".pfa");
-    json += "{\"name\":\"" + p + "\",\"url\":\"/photo?name=" + p + "\",\"size\":" + String(fSize) + ",\"active\":" + String(p == activeFile ? "true" : "false") + ",\"anim\":" + String(isAnim ? "true" : "false") + "}";
+    json += "{\"name\":\"" + p + "\",\"url\":\"/photo?name=" + p + "\",\"size\":" + String(photos[i].size) + ",\"active\":" + String(p == activeFile ? "true" : "false") + ",\"anim\":" + String(isAnim ? "true" : "false") + "}";
   }
   json += "]}";
 
@@ -173,38 +229,39 @@ static void handlePhoto() {
     return;
   }
 
-  server.sendHeader("Cache-Control", "public, max-age=86400");
+  server.sendHeader("Cache-Control", "public, max-age=86400, immutable");
   server.sendHeader("Connection", "close");
+  server.client().setNoDelay(true);
 
   if (name.endsWith(".pfa")) {
     // Trích xuất frame 0 của file ảnh động .pfa để làm thumbnail JPEG cho App & Web
     uint8_t hdr[14];
-    if (f.size() < 20 || f.read(hdr, 14) != 14 ||
-        hdr[0] != 'P' || hdr[1] != 'F' || hdr[2] != 'A' || hdr[3] != '1') {
+    uint8_t fCount = 0;
+    uint16_t defDelay = 100;
+    uint32_t frame0Size = 0;
+    uint16_t dMs = 100;
+    if (f.read(hdr, 14) != 14 ||
+        !validatePfaHeaderCore(hdr, f.size(), fCount, defDelay) ||
+        !validatePfaFrameHeaderCore(hdr + 8, 8, f.size(), defDelay, frame0Size, dMs)) {
       f.close();
       server.send(400, "text/plain", "Invalid PFA");
       return;
     }
-    uint32_t frame0Size = (uint32_t)hdr[10] |
-                          ((uint32_t)hdr[11] << 8) |
-                          ((uint32_t)hdr[12] << 16) |
-                          ((uint32_t)hdr[13] << 24);
-    if (frame0Size < 64 || 14 + frame0Size > f.size()) {
-      f.close();
-      server.send(400, "text/plain", "Corrupt PFA frame");
-      return;
-    }
     server.setContentLength(frame0Size);
     server.send(200, "image/jpeg", "");
-    uint8_t buf[1024];
+    uint8_t *heapBuf = (uint8_t *)malloc(4096);
+    uint8_t stackBuf[1024];
+    uint8_t *buf = heapBuf ? heapBuf : stackBuf;
+    size_t bufCap = heapBuf ? 4096 : sizeof(stackBuf);
     uint32_t left = frame0Size;
     while (left > 0) {
-      size_t toRead = left > sizeof(buf) ? sizeof(buf) : left;
+      size_t toRead = left > bufCap ? bufCap : left;
       size_t n = f.read(buf, toRead);
       if (n == 0) break;
       server.client().write(buf, n);
       left -= (uint32_t)n;
     }
+    if (heapBuf) free(heapBuf);
     f.close();
     return;
   }
@@ -240,6 +297,7 @@ static void handleDelete() {
     return;
   }
   removeMediaAndNote(name);
+  prunePhotoFromAlbums(name);
   std::vector<String> photos = listPhotos();
   if (photos.size() < 2) {
     slideshowEnabled = false;
@@ -254,7 +312,7 @@ static void handleDelete() {
       triggerDisplayNow = true;
       lastSlideshowAt = millis();
     } else {
-      showStatus("Khong co anh", TFT_YELLOW);
+      showStatus(tr("Khong co anh", "No photos"), TFT_YELLOW);
     }
   }
   server.send(200, "text/plain", "Deleted");
@@ -266,7 +324,7 @@ static void handleBrightness() {
     int val = server.arg("val").toInt();
     currentBrightness = (uint8_t)constrain(val, 0, 100);
 #if TFT_BL_PIN >= 0
-    tft.setBrightness(brightnessToPwm(currentBrightness));
+    refreshBacklightNow();
 #endif
     if (server.arg("save") == "1") {
       prefs.putUChar("bright", currentBrightness);
@@ -327,16 +385,61 @@ static void handleSettingsSave() {
       powerSwitchGraceUntil = millis() + 900UL;
     }
   }
+  if (server.hasArg("ecoMode")) {
+    ecoModeEnabled = (server.arg("ecoMode") == "1");
+    prefs.putBool("eco_en", ecoModeEnabled);
+    touchNetworkActivity();
+  }
+  if (server.hasArg("ecoMin")) {
+    ecoIdleMin = (uint16_t)constrain(server.arg("ecoMin").toInt(), 1, 60);
+    prefs.putUShort("eco_min", ecoIdleMin);
+    touchNetworkActivity();
+  }
+  if (server.hasArg("batCalMv")) {
+    long calMv = server.arg("batCalMv").toInt();
+    if (calMv != 0 && (calMv < 3000 || calMv > 4500)) {
+      server.send(400, "text/plain; charset=utf-8",
+                  "Điện áp hiệu chuẩn phải nằm trong khoảng 3.00V - 4.50V (hoặc 0 để về mặc định)!");
+      return;
+    }
+    if (!calibrateBatteryFromActualMv((uint16_t)calMv)) {
+      server.send(400, "text/plain; charset=utf-8",
+                  "Chưa phát hiện cầu phân áp pin (GPIO 1) hoặc tỷ lệ phân áp không hợp lệ!");
+      return;
+    }
+  }
+
+  if (server.hasArg("lang")) {
+    String l = server.arg("lang");
+    l.trim();
+    l.toLowerCase();
+    if (l == "vi" || l == "en") {
+      bool wantEn = (l == "en");
+      if (wantEn != uiLangEn) {
+        uiLangEn = wantEn;
+        prefs.putString("lang", uiLangEn ? "en" : "vi");
+        if (bootMenuState != MENU_NONE) {
+          drawBootMenuScreen(-1);
+        } else if (qrMode == QR_NONE && activeFile.isEmpty()) {
+          needRedraw = true;
+        }
+      }
+    }
+  }
 
   evaluateNightModeNow();
-  refreshBacklightNow();
+  if (!isBatteryOverlayVisible() && bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+    smoothBacklightTo(getEffectiveBrightness(), 140);
+  } else {
+    refreshBacklightNow();
+  }
 
   if (needRedraw && bootMenuState == MENU_NONE && qrMode == QR_NONE) {
     pendingDisplayFile = activeFile;
     if (!activeFile.isEmpty()) {
       triggerDisplayNow = true;
     } else {
-      showStatus("Frame Ready", TFT_GREEN);
+      showStatus(tr("San sang", "Frame Ready"), TFT_GREEN);
     }
   }
 
@@ -344,8 +447,80 @@ static void handleSettingsSave() {
   server.send(200, "application/json", "{\"status\":\"ok\"}");
 }
 
+static void handleAlbumsGet() {
+  if (!isAuthorizedRequest()) return;
+  std::vector<AlbumEntry> albums;
+  String storedActive;
+  loadAlbums(albums, storedActive);
+  String canon = serializeAlbumsJson(activeAlbumId, albums);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", canon);
+}
+
+static void handleAlbumsSave() {
+  if (!isAuthorizedRequest()) return;
+  String raw = server.hasArg("data") ? server.arg("data") : server.arg("plain");
+  if (raw.isEmpty() && server.hasArg("plain")) raw = server.arg("plain");
+  if (raw.isEmpty() || raw.length() > MAX_ALBUMS_JSON) {
+    server.send(400, "text/plain; charset=utf-8", "Invalid albums payload size");
+    return;
+  }
+
+  std::vector<AlbumEntry> albums;
+  bool hasAct = false;
+  String parsedActive;
+  if (!parseAlbumsJson(raw, albums, hasAct, parsedActive)) {
+    server.send(400, "text/plain; charset=utf-8", "Malformed albums JSON");
+    return;
+  }
+
+  String candidateActive = hasAct ? parsedActive : activeAlbumId;
+  bool actValid = false;
+  for (size_t i = 0; i < albums.size(); ++i) {
+    if (albums[i].id == candidateActive) {
+      actValid = true;
+      break;
+    }
+  }
+  String nextActive = actValid ? candidateActive : String("");
+  String canon = serializeAlbumsJson(nextActive, albums);
+  if (!writeAlbumsAtomic(canon)) {
+    server.send(500, "text/plain; charset=utf-8", "Failed to save albums");
+    return;
+  }
+  if (nextActive != activeAlbumId) {
+    activeAlbumId = nextActive;
+    prefs.putString("slide_alb", activeAlbumId);
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", canon);
+}
+
 static void handleSlideshow() {
   if (!isAuthorizedRequest()) return;
+  if (server.hasArg("album")) {
+    String alb = server.arg("album");
+    alb.trim();
+    if (alb.isEmpty()) {
+      activeAlbumId = "";
+      prefs.putString("slide_alb", "");
+    } else {
+      bool found = false;
+      std::vector<String> albPhotos = getAlbumPhotosById(alb, &found);
+      if (!found) {
+        server.send(404, "text/plain; charset=utf-8", "Album not found");
+        return;
+      }
+      activeAlbumId = alb;
+      prefs.putString("slide_alb", activeAlbumId);
+      if (server.arg("state") == "1" && albPhotos.size() < 2) {
+        slideshowEnabled = false;
+        prefs.putBool("slide", false);
+        server.send(400, "text/plain; charset=utf-8", "Can it nhat 2 anh trong bo suu tap");
+        return;
+      }
+    }
+  }
   if (server.hasArg("sec")) {
     uint16_t s = (uint16_t)constrain(server.arg("sec").toInt(), 3, 600);
     if (s != slideshowSec) {
@@ -363,11 +538,26 @@ static void handleSlideshow() {
   }
   if (server.hasArg("state")) {
     bool want = (server.arg("state") == "1");
-    if (want && listPhotos().size() < 2) {
-      slideshowEnabled = false;
-      prefs.putBool("slide", false);
-      server.send(400, "text/plain", "Cần ít nhất 2 ảnh để trình chiếu");
-      return;
+    if (want) {
+      std::vector<String> pool = getSlideshowPhotoPool();
+      if (pool.size() < 2) {
+        slideshowEnabled = false;
+        prefs.putBool("slide", false);
+        server.send(400, "text/plain; charset=utf-8", "Can it nhat 2 anh de trinh chieu");
+        return;
+      }
+      if (!activeAlbumId.isEmpty()) {
+        bool curInPool = false;
+        for (size_t i = 0; i < pool.size(); ++i) {
+          if (pool[i] == activeFile) { curInPool = true; break; }
+        }
+        if (!curInPool) {
+          activeFile = slideshowRandom ? pool[esp_random() % pool.size()] : pool[0];
+          pendingDisplayFile = activeFile;
+          triggerDisplayNow = true;
+          prefs.putString("active", activeFile);
+        }
+      }
     }
     slideshowEnabled = want;
     prefs.putBool("slide", slideshowEnabled);
@@ -425,14 +615,18 @@ static void handleQr() {
   if (!isAuthorizedRequest()) return;
   String mode = server.arg("mode");
   if (mode == "off") {
+    pendingQrMode = -1;
     triggerQrClose = true;
+  } else if (mode == "wifi") {
+    pendingQrMode = QR_WIFI;
   } else {
-    drawAppPairQrScreen();
+    pendingQrMode = QR_APP_PAIR;
   }
   server.send(200, "text/plain", "OK");
 }
 
 static void handleInfo() {
+  touchNetworkActivity();
   staConnected = (WiFi.status() == WL_CONNECTED && !apRunning);
   String staIpStr = staConnected ? WiFi.localIP().toString() : "";
   String json = "{";
@@ -441,8 +635,9 @@ static void handleInfo() {
   json += "\"staConnected\":" + String(staConnected ? "true" : "false") + ",";
   json += "\"staSsid\":\"" + jsonEscape(staSsid) + "\",";
   json += "\"staIp\":\"" + staIpStr + "\",";
+  json += "\"lang\":\"" + String(uiLangEn ? "en" : "vi") + "\",";
   json += "\"fwVersion\":\"" + String(FW_VERSION) + "\",";
-  json += "\"authRequired\":" + String(!checkRequestAuthorized(false) ? "true" : "false") + ",";
+  json += "\"authRequired\":" + String(!isAuthorizedReadOnly(false) ? "true" : "false") + ",";
   json += "\"paired\":" + String(hasPairedKeys() ? "true" : "false");
   json += "}";
   server.sendHeader("Cache-Control", "no-store");
@@ -450,6 +645,7 @@ static void handleInfo() {
 }
 
 static void handlePair() {
+  touchNetworkActivity();
   if (qrMode != QR_APP_PAIR || currentPairPin.isEmpty()) {
     server.send(403, "text/plain; charset=utf-8", "Hãy nhấn đúp (2 lần) nút BOOT trên khung để vào Menu -> giữ 3s mở QR ghép đôi!");
     return;
@@ -737,7 +933,7 @@ static void restoreScreenAfterOtaError() {
     pendingDisplayFile = activeFile;
     triggerDisplayNow = true;
   } else {
-    showStatus("Frame Ready", TFT_GREEN);
+    showStatus(tr("San sang", "Frame Ready"), TFT_GREEN);
   }
 }
 
@@ -771,7 +967,7 @@ static void handleOtaUpload() {
     otaTotalExpected = (cl > 256) ? (size_t)cl : MAX_OTA_SIZE;
     isOtaInProgress = true;
     stopAnimationPlayback();
-    drawOtaProgressScreen(0, "Starting OTA...");
+    drawOtaProgressScreen(0, tr("Bat dau OTA...", "Starting OTA..."));
   } else if (upload.status == UPLOAD_FILE_WRITE) {
     if (otaHasError || upload.currentSize == 0) return;
 
@@ -811,7 +1007,7 @@ static void handleOtaUpload() {
     uint8_t pct = (uint8_t)min(99UL, (unsigned long)((otaWrittenBytes * 100UL) / max((size_t)1024, otaTotalExpected)));
     if (otaLastPctShown == 255 || pct >= otaLastPctShown + 4) {
       otaLastPctShown = pct;
-      drawOtaProgressScreen(pct, "Flashing firmware...");
+      drawOtaProgressScreen(pct, tr("Dang nap firmware...", "Flashing firmware..."));
     }
   } else if (upload.status == UPLOAD_FILE_END) {
     if (!otaHasError) {
@@ -823,7 +1019,7 @@ static void handleOtaUpload() {
       } else if (Update.end(true)) {
         otaOk = true;
         otaMessage = "Cập nhật OTA thành công! Khung đang khởi động lại...";
-        drawOtaProgressScreen(100, "Success! Rebooting...");
+        drawOtaProgressScreen(100, tr("Xong! Khoi dong lai...", "Success! Rebooting..."));
       } else {
         otaHasError = true;
         otaMessage = "Xác thực OTA thất bại (Update error #" + String(Update.getError()) + ")";
@@ -844,13 +1040,19 @@ void setupWebRoutes() {
 
   server.on("/", HTTP_GET, handleRoot);
   server.on("/upload", HTTP_POST, []() {
-    int code = uploadOk ? 200 : (uploadMessage.startsWith("Unauthorized") ? 401 : (uploadMessage.startsWith("Khung đang đồng bộ") ? 503 : 400));
+    int code = uploadOk ? 200
+                        : (uploadMessage.startsWith("Tam khoa")
+                               ? 429
+                               : (uploadMessage.startsWith("Unauthorized")
+                                      ? 401
+                                      : (uploadMessage.startsWith("Khung đang đồng bộ") ? 503 : 400)));
     server.send(code, "text/plain; charset=utf-8", uploadMessage);
     uploadOk = false;
     uploadHasError = false;
     uploadMessage = "No upload received";
   }, handleUpload);
   server.on("/ping", HTTP_GET, []() {
+    touchNetworkActivity();
     server.send(200, "text/plain", "pong");
   });
   server.on("/api/info", HTTP_GET, handleInfo);
@@ -861,6 +1063,8 @@ void setupWebRoutes() {
   server.on("/api/delete", HTTP_POST, handleDelete);
   server.on("/api/brightness", handleBrightness);
   server.on("/api/slideshow", HTTP_POST, handleSlideshow);
+  server.on("/api/albums", HTTP_GET, handleAlbumsGet);
+  server.on("/api/albums/save", HTTP_POST, handleAlbumsSave);
   server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
   server.on("/api/wifi/save", HTTP_POST, handleWifiSave);
   server.on("/api/wifi/clear", HTTP_POST, handleWifiClear);
@@ -870,7 +1074,12 @@ void setupWebRoutes() {
   server.on("/api/remote/check", HTTP_POST, handleRemoteCheck);
   server.on("/api/settings", HTTP_POST, handleSettingsSave);
   server.on("/api/ota", HTTP_POST, []() {
-    int code = otaOk ? 200 : (otaMessage.startsWith("Unauthorized") ? 401 : (otaMessage.startsWith("Khung đang đồng bộ") ? 503 : 400));
+    int code = otaOk ? 200
+                     : (otaMessage.startsWith("Tam khoa")
+                            ? 429
+                            : (otaMessage.startsWith("Unauthorized")
+                                   ? 401
+                                   : (otaMessage.startsWith("Khung đang đồng bộ") ? 503 : 400)));
     isOtaInProgress = false;
     server.sendHeader("Connection", "close");
     server.send(code, "text/plain; charset=utf-8", otaMessage);

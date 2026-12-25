@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_strings.dart';
+import 'thumb_disk_cache.dart';
 
 class FrameUnauthorizedException implements Exception {
   final String message;
@@ -76,6 +77,147 @@ class RemoteFrameStatus {
       );
 }
 
+class FrameAlbum {
+  final String id;
+  final String name;
+  final List<String> photos;
+  final int slideSec;
+  final bool random;
+
+  const FrameAlbum({
+    required this.id,
+    required this.name,
+    this.photos = const [],
+    this.slideSec = 5,
+    this.random = false,
+  });
+
+  FrameAlbum copyWith({
+    String? id,
+    String? name,
+    List<String>? photos,
+    int? slideSec,
+    bool? random,
+  }) {
+    return FrameAlbum(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      photos: photos ?? this.photos,
+      slideSec: slideSec ?? this.slideSec,
+      random: random ?? this.random,
+    );
+  }
+
+  factory FrameAlbum.fromJson(Map<String, dynamic> j) {
+    final rawPhotos = (j['photos'] is List) ? (j['photos'] as List) : const [];
+    final seen = <String>{};
+    final photos = <String>[];
+    for (final p in rawPhotos) {
+      final path = p.toString().trim();
+      if (path.isNotEmpty && seen.add(path)) {
+        photos.add(path);
+      }
+      if (photos.length >= 64) break;
+    }
+    final sec = (j['slideSec'] is num) ? (j['slideSec'] as num).toInt() : 5;
+    return FrameAlbum(
+      id: (j['id'] ?? '').toString().trim(),
+      name: (j['name'] ?? '').toString().trim(),
+      photos: photos,
+      slideSec: const [3, 5, 10, 30, 60, 300].contains(sec) ? sec : 5,
+      random: j['random'] == true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'photos': photos,
+        'slideSec': slideSec,
+        'random': random,
+      };
+}
+
+class AlbumsState {
+  final String activeAlbumId;
+  final List<FrameAlbum> albums;
+
+  const AlbumsState({
+    this.activeAlbumId = '',
+    this.albums = const [],
+  });
+
+  static const empty = AlbumsState();
+
+  factory AlbumsState.fromJson(Map<String, dynamic> j) {
+    final rawAlbums = (j['albums'] is List) ? (j['albums'] as List) : const [];
+    final albums = <FrameAlbum>[];
+    final seenIds = <String>{};
+    for (final entry in rawAlbums) {
+      if (entry is! Map) continue;
+      final album = FrameAlbum.fromJson(Map<String, dynamic>.from(entry));
+      if (album.id.isNotEmpty && album.name.isNotEmpty && seenIds.add(album.id)) {
+        albums.add(album);
+      }
+      if (albums.length >= 12) break;
+    }
+    final rawActive = (j['activeAlbumId'] ?? '').toString().trim();
+    final activeId = albums.any((a) => a.id == rawActive) ? rawActive : '';
+    return AlbumsState(activeAlbumId: activeId, albums: albums);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'activeAlbumId': activeAlbumId,
+        'albums': albums.map((a) => a.toJson()).toList(),
+      };
+
+  String encode() => jsonEncode(toJson());
+
+  static AlbumsState decode(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return AlbumsState.empty;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return AlbumsState.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return AlbumsState.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return AlbumsState.empty;
+  }
+
+  AlbumsState prunePhoto(String photoName) {
+    bool changed = false;
+    final nextAlbums = albums.map((a) {
+      if (!a.photos.contains(photoName)) return a;
+      changed = true;
+      return a.copyWith(photos: a.photos.where((p) => p != photoName).toList());
+    }).toList();
+    if (!changed) return this;
+    return AlbumsState(activeAlbumId: activeAlbumId, albums: nextAlbums);
+  }
+
+  AlbumsState pruneMissingPhotos(Set<String> validNames) {
+    bool changed = false;
+    final nextAlbums = albums.map((a) {
+      final filtered = a.photos.where(validNames.contains).toList();
+      if (filtered.length == a.photos.length) return a;
+      changed = true;
+      return a.copyWith(photos: filtered);
+    }).toList();
+    if (!changed) return this;
+    return AlbumsState(activeAlbumId: activeAlbumId, albums: nextAlbums);
+  }
+
+  FrameAlbum? findById(String id) {
+    for (final a in albums) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+}
+
 class GalleryData {
   final int total;
   final int used;
@@ -84,6 +226,8 @@ class GalleryData {
   final int slideSec;
   final bool slideRandom;
   final String fwVersion;
+  final String lang;
+  final String activeAlbumId;
   final int rotation;
   final bool nightMode;
   final int nightStartMin;
@@ -95,9 +239,13 @@ class GalleryData {
   final String timeStr;
   final bool batConnected;
   final int batMv;
+  final int batPinMv;
+  final double batRatio;
   final int batPct;
   final bool pwrSwitch;
   final bool pwrPinLow;
+  final bool ecoMode;
+  final int ecoMin;
   final bool staConnected;
   final String apSsid;
   final String staSsid;
@@ -111,7 +259,9 @@ class GalleryData {
     required this.slideshow,
     required this.slideSec,
     required this.slideRandom,
-    this.fwVersion = '2.2.0',
+    this.fwVersion = '2.5.1',
+    this.lang = 'vi',
+    this.activeAlbumId = '',
     this.rotation = 0,
     this.nightMode = false,
     this.nightStartMin = 1380,
@@ -123,9 +273,13 @@ class GalleryData {
     this.timeStr = '',
     this.batConnected = false,
     this.batMv = 0,
+    this.batPinMv = 0,
+    this.batRatio = 2.0128,
     this.batPct = 0,
     this.pwrSwitch = false,
     this.pwrPinLow = false,
+    this.ecoMode = false,
+    this.ecoMin = 5,
     required this.staConnected,
     required this.apSsid,
     required this.staSsid,
@@ -140,7 +294,9 @@ class GalleryData {
         slideshow: (j['slideshow'] ?? false) as bool,
         slideSec: (j['slideSec'] ?? 5) as int,
         slideRandom: (j['slideRandom'] ?? false) as bool,
-        fwVersion: (j['fwVersion'] ?? '2.2.0').toString(),
+        fwVersion: (j['fwVersion'] ?? '2.5.1').toString(),
+        lang: (j['lang']?.toString() == 'en') ? 'en' : 'vi',
+        activeAlbumId: (j['activeAlbumId'] ?? '').toString(),
         rotation: (j['rotation'] ?? 0) as int,
         nightMode: (j['nightMode'] ?? false) as bool,
         nightStartMin: (j['nightStartMin'] ?? 1380) as int,
@@ -152,9 +308,13 @@ class GalleryData {
         timeStr: (j['timeStr'] ?? '').toString(),
         batConnected: (j['batConnected'] ?? false) as bool,
         batMv: (j['batMv'] ?? 0) as int,
+        batPinMv: (j['batPinMv'] ?? 0) as int,
+        batRatio: ((j['batRatio'] ?? 2.0128) as num).toDouble(),
         batPct: (j['batPct'] ?? 0) as int,
         pwrSwitch: (j['pwrSwitch'] ?? false) as bool,
         pwrPinLow: (j['pwrPinLow'] ?? false) as bool,
+        ecoMode: (j['ecoMode'] ?? false) as bool,
+        ecoMin: (j['ecoMin'] ?? 5) as int,
         staConnected: (j['staConnected'] ?? false) as bool,
         apSsid: (j['apSsid'] ?? 'ESP32S2_Frame') as String,
         staSsid: (j['staSsid'] ?? '') as String,
@@ -168,19 +328,27 @@ class GalleryData {
 class FrameApiService {
   static const _prefKeyDeviceKey = 'pf_device_key';
   static const _prefKeyHost = 'pf_frame_host';
+  static const prefKeyAlbums = 'pf_albums_v1';
+  static const _maxRamThumbs = 120;
 
   final http.Client _client;
+  final ThumbDiskCache _diskCache;
   AppStrings s;
 
   String host = 'photoframe.local';
   String deviceKey = '';
 
-  // Bộ đệm RAM & hàng đợi tuần tự (chỉ tải từng ảnh 1 để ESP32-S2 không bao giờ nghẽn socket)
+  // Bộ đệm RAM -> Disk -> dedup in-flight -> hàng đợi HTTP tuần tự cho ESP32-S2
   final Map<String, Uint8List> _thumbCache = {};
+  final Map<String, Future<Uint8List>> _inFlightThumbs = {};
   Future<void> _serialQueue = Future.value();
 
-  FrameApiService({http.Client? client, this.s = AppStrings.vi})
-      : _client = client ?? http.Client();
+  FrameApiService({
+    http.Client? client,
+    this.s = AppStrings.vi,
+    Object? thumbCacheDir,
+  })  : _client = client ?? http.Client(),
+        _diskCache = ThumbDiskCache(directory: thumbCacheDir, maxEntries: 120);
 
   void dispose() {
     _client.close();
@@ -266,42 +434,80 @@ class FrameApiService {
     }
   }
 
-  Future<Uint8List> fetchPhotoThumb(String name, int size) {
-    final cacheKey = '$name:$size';
-    final cached = _thumbCache[cacheKey];
-    if (cached != null) return Future.value(cached);
+  void _putRamThumb(String key, Uint8List bytes) {
+    _thumbCache.remove(key);
+    _thumbCache[key] = bytes;
+    while (_thumbCache.length > _maxRamThumbs) {
+      _thumbCache.remove(_thumbCache.keys.first);
+    }
+  }
 
-    final completer = Completer<Uint8List>();
-    _serialQueue = _serialQueue.then((_) async {
-      final hit = _thumbCache[cacheKey];
-      if (hit != null) {
-        completer.complete(hit);
-        return;
+  Future<Uint8List> fetchPhotoThumb(String name, int size) {
+    final targetHost = host;
+    final cacheKey = ThumbDiskCache.sanitizeKey(targetHost, name, size);
+    // 1. RAM cache
+    final ramHit = _thumbCache[cacheKey];
+    if (ramHit != null) return Future.value(ramHit);
+
+    // 3. In-flight dedup map
+    final existing = _inFlightThumbs[cacheKey];
+    if (existing != null) return existing;
+
+    final future = _loadThumbWithDiskAndQueue(targetHost, cacheKey, name, size);
+    _inFlightThumbs[cacheKey] = future;
+    return future;
+  }
+
+  Future<Uint8List> _loadThumbWithDiskAndQueue(
+    String targetHost,
+    String cacheKey,
+    String name,
+    int size,
+  ) async {
+    try {
+      // 2. Persistent disk cache
+      final diskHit = await _diskCache.read(targetHost, name, size);
+      if (diskHit != null && diskHit.isNotEmpty) {
+        _putRamThumb(cacheKey, diskHit);
+        return diskHit;
       }
-      try {
-        final res = await _client
-            .get(
-              _uri('/photo', {'name': name, 'v': size.toString()}),
-              headers: _headers,
-            )
-            .timeout(const Duration(seconds: 6));
-        if (res.statusCode == 401) {
-          completer.completeError(
-            FrameUnauthorizedException(s.unauthorizedDefaultMsg),
-          );
-        } else if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
-          _thumbCache[cacheKey] = res.bodyBytes;
-          completer.complete(res.bodyBytes);
-        } else {
-          completer.completeError(
-            FrameApiException(s.thumbLoadError(res.statusCode)),
-          );
+
+      // 4. Serialized HTTP queue for ESP32-S2
+      final completer = Completer<Uint8List>();
+      _serialQueue = _serialQueue.then((_) async {
+        final hit = _thumbCache[cacheKey];
+        if (hit != null) {
+          completer.complete(hit);
+          return;
         }
-      } catch (e) {
-        completer.completeError(_mapError(e));
-      }
-    });
-    return completer.future;
+        try {
+          final res = await _client
+              .get(
+                Uri.http(targetHost, '/photo', {'name': name, 'v': size.toString()}),
+                headers: _headers,
+              )
+              .timeout(const Duration(seconds: 6));
+          if (res.statusCode == 401) {
+            completer.completeError(
+              FrameUnauthorizedException(s.unauthorizedDefaultMsg),
+            );
+          } else if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+            _putRamThumb(cacheKey, res.bodyBytes);
+            await _diskCache.write(targetHost, name, size, res.bodyBytes);
+            completer.complete(res.bodyBytes);
+          } else {
+            completer.completeError(
+              FrameApiException(s.thumbLoadError(res.statusCode)),
+            );
+          }
+        } catch (e) {
+          completer.completeError(_mapError(e, targetHost));
+        }
+      });
+      return await completer.future;
+    } finally {
+      _inFlightThumbs.remove(cacheKey);
+    }
   }
 
   Future<String> pairWithPin(String targetIp, String pin) async {
@@ -335,7 +541,7 @@ class FrameApiService {
       final data = GalleryData.fromJson(
         jsonDecode(_decodeBody(res)) as Map<String, dynamic>,
       );
-      // Nếu khung đang nối Wi-Fi nhà có IP cụ thể, lưu IP LAN để gọi siêu nhanh (tránh trễ phân giải mDNS trên Android)
+      // Nếu khung đang nối Wi-Fi có IP cụ thể, lưu IP LAN để gọi siêu nhanh (tránh trễ phân giải mDNS trên Android)
       if (data.staConnected &&
           data.staIp.isNotEmpty &&
           targetHost == 'photoframe.local') {
@@ -376,11 +582,13 @@ class FrameApiService {
   Future<String> uploadPhoto(
     Uint8List mediaBytes, {
     String filename = 'photo.jpg',
+    void Function(double progress)? onProgress,
   }) async {
     try {
-      final req = http.MultipartRequest(
+      final req = _ProgressMultipartRequest(
         'POST',
         _uri('/upload', {'key': deviceKey}),
+        onProgress: onProgress,
       );
       req.headers.addAll(_headers);
       req.files.add(http.MultipartFile.fromBytes(
@@ -412,7 +620,10 @@ class FrameApiService {
   }
 
   Future<void> deletePhoto(String name) async {
-    _thumbCache.removeWhere((k, _) => k.startsWith('$name:'));
+    final prefix = ThumbDiskCache.sanitizeKey(host, name, 0);
+    final basePrefix = prefix.substring(0, prefix.length - 1);
+    _thumbCache.removeWhere((k, _) => k.startsWith(basePrefix));
+    await _diskCache.deleteForPhoto(host, name);
     try {
       final res = await _client
           .post(_uri('/api/delete', {'name': name}), headers: _headers)
@@ -440,17 +651,77 @@ class FrameApiService {
     }
   }
 
-  Future<void> setSlideshow({bool? state, int? sec, bool? random}) async {
+  Future<void> setSlideshow({
+    bool? state,
+    int? sec,
+    bool? random,
+    String? album,
+  }) async {
     final q = <String, String>{};
     if (state != null) q['state'] = state ? '1' : '0';
     if (sec != null) q['sec'] = sec.toString();
     if (random != null) q['random'] = random ? '1' : '0';
+    if (album != null) q['album'] = album;
 
     try {
       final res = await _client
           .post(_uri('/api/slideshow', q), headers: _headers)
           .timeout(const Duration(seconds: 4));
       _checkResponseStatus(res);
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<AlbumsState> loadLocalAlbums() async {
+    final prefs = await SharedPreferences.getInstance();
+    return AlbumsState.decode(prefs.getString(prefKeyAlbums));
+  }
+
+  Future<void> saveLocalAlbums(AlbumsState state) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(prefKeyAlbums, state.encode());
+  }
+
+  Future<AlbumsState> fetchAlbums() async {
+    try {
+      final res = await _client
+          .get(_uri('/api/albums'), headers: _headers)
+          .timeout(const Duration(seconds: 4));
+      _checkResponseStatus(res);
+      final parsed = AlbumsState.fromJson(
+        jsonDecode(_decodeBody(res)) as Map<String, dynamic>,
+      );
+      await saveLocalAlbums(parsed);
+      return parsed;
+    } catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<AlbumsState> saveAlbums(AlbumsState state) async {
+    await saveLocalAlbums(state);
+    try {
+      final res = await _client
+          .post(
+            _uri('/api/albums/save'),
+            headers: {
+              ..._headers,
+              'Content-Type': 'application/json',
+            },
+            body: state.encode(),
+          )
+          .timeout(const Duration(seconds: 5));
+      _checkResponseStatus(res);
+      final body = _decodeBody(res);
+      if (body.isNotEmpty) {
+        final canonical = AlbumsState.fromJson(
+          jsonDecode(body) as Map<String, dynamic>,
+        );
+        await saveLocalAlbums(canonical);
+        return canonical;
+      }
+      return state;
     } catch (e) {
       throw _mapError(e);
     }
@@ -564,6 +835,10 @@ class FrameApiService {
     int? nightBright,
     bool? clockOverlay,
     bool? pwrSwitch,
+    bool? ecoMode,
+    int? ecoMin,
+    int? batCalMv,
+    String? lang,
   }) async {
     final body = <String, String>{
       if (rotation != null) 'rot': rotation.toString(),
@@ -573,6 +848,10 @@ class FrameApiService {
       if (nightBright != null) 'nightBright': nightBright.toString(),
       if (clockOverlay != null) 'clock': clockOverlay ? '1' : '0',
       if (pwrSwitch != null) 'pwrSwitch': pwrSwitch ? '1' : '0',
+      if (ecoMode != null) 'ecoMode': ecoMode ? '1' : '0',
+      if (ecoMin != null) 'ecoMin': ecoMin.toString(),
+      if (batCalMv != null) 'batCalMv': batCalMv.toString(),
+      if (lang != null && (lang == 'vi' || lang == 'en')) 'lang': lang,
     };
     try {
       final res = await _client

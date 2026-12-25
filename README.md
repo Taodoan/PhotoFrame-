@@ -1,4 +1,4 @@
-# PhotoFrame Studio — Móc Khóa Ảnh Số ESP32-S2 (`v2.3.0`)
+# PhotoFrame Studio — Móc Khóa Ảnh Số ESP32-S2 (`v2.5.1`)
 
 Khung ảnh số mini bỏ túi / móc khóa chạy pin sử dụng **Wemos D1 Mini ESP32-S2** (320 KB SRAM, 4 MB Flash) và màn hình IPS **ST7789 1.54" 240×240**, đi kèm **Ứng dụng Android (Flutter)** và **Web Studio nén Gzip** tích hợp ngay trên mạch.
 
@@ -8,25 +8,39 @@ Khung ảnh số mini bỏ túi / móc khóa chạy pin sử dụng **Wemos D1 M
 
 ### Firmware ESP32-S2 (`ESP32S2_PhotoFrame_Modular`)
 - **Hiển thị & Ảnh động (`.pfa`)**: Giải mã JPEG, BMP và chuỗi ảnh động **PFA1** (tới 24 frame), giữ mở handle `LittleFS` liên tục giúp lật frame mượt và không giật lag.
-- **Tối ưu tấm nền IPS**: Tinh chỉnh `GAMSET` + `VCOMS` (*IPS Deep Black*), điều chỉnh độ sáng PWM theo đường cong gamma, xoay màn hình `0° / 90° / 180° / 270°`.
+- **Tối ưu tấm nền IPS & Sửa lỗi xoay 180°**: Tinh chỉnh `GAMSET` + `VCOMS` (*IPS Deep Black*), điều chỉnh độ sáng PWM theo đường cong gamma, sửa cấu hình `ST7789` (`memory_height = 320` khớp phần cứng panel 240×240) giúp xoay `0° / 90° / 180° / 270°` căn chuẩn không bị xếp hình.
+- **Giao diện, Ngôn ngữ & Hoạt ảnh mượt (`display_mgr`, `wifi_mgr`)**:
+  - **Đồng bộ ngôn ngữ khung ảnh (`VI / EN`)**: Lưu qua NVS (`lang`), tự động đồng bộ từ App/Web (`vi` không dấu cho Font2 / `en`) trên toàn bộ thông báo, menu, QR, pin và OTA.
+  - **Bảo mật màn hình khởi động**: Ẩn hoàn toàn tên Wi-Fi (`staSsid`) và **mọi địa chỉ IP** (cả STA lẫn AP) khi khởi động/kết nối; giữ hiển thị tên `apSsid` khi chạy chế độ AP (không kèm IP).
+  - **Popup pin trượt mượt không nháy (`v2.5.1`)**: Trượt xuống từ cạnh trên màn hình khi bấm `BOOT`, giữ ổn định ~5s (không chớp nháy lại) rồi trượt lên gọn gàng mà không cấp phát framebuffer lớn trên SRAM.
+  - **Khóa nhấn đơn `BOOT` trong 5s hiển thị pin (`v2.5.1`)**: Khi popup pin đang hiện/trượt, nhấn đơn `BOOT` bị bỏ qua (không reset/nháy popup); nhấn đúp vẫn mở Menu ngay và nhấn giữ hoạt động bình thường.
+  - **Chuyển cảnh mượt toàn màn hình (`v2.5.1`)**: Làm dịu hiệu ứng fade-out/fade-in đèn nền và thanh tiến trình cục bộ trên màn khởi động, Wi-Fi, nguồn, menu, QR, đổi ảnh, xoay màn, ngủ đêm và OTA.
+  - **Menu `BOOT` 4 mục nhỏ gọn + thanh thông tin Wi-Fi**: Gồm `1. QR App`, `2. QR Wi-Fi` (mặc định mở **Trang 1: QR Wi-Fi AP**, bấm đơn `BOOT` trượt ngang mượt sang **Trang 2: QR Wi-Fi đã lưu** nếu có), `3. Xoa Key`, `4. Reset cai dat` (giữ nguyên ảnh).
+  - **Xác minh nhấn giữ `400 ms`**: Nhấn `< 400 ms` là chuyển mục menu; nhấn `>= 400 ms` mới tính giữ và bắt đầu chạy thanh tiến trình từ `0%` tới `100%` (trừ sẵn `400 ms` đầu).
 - **Quản lý nguồn Móc khóa chạy Pin (`power_mgr`)**:
   - Cấp nguồn `VCC` màn hình qua cặp **GPIO 4 + GPIO 5** đấu song song dòng cao (`GPIO_DRIVE_CAP_3`) để ngắt hoàn toàn màn hình khi ngủ.
-  - Đọc điện áp & `% pin` LiPo qua cầu phân áp trên **GPIO 1**, tự phát hiện khi chưa gắn trở phân áp.
-  - Hỗ trợ công tắc gạt 2 dây trên **GPIO 3 ↔ GND** (bật RTC Pull-up nội) đưa chip về **Deep Sleep** tiêu thụ vài chục µA (tắt Wi-Fi, gửi lệnh ngủ `0x28` / `0x10` cho ST7789, khóa `rtc_gpio_hold_en`). Tự động kích hoạt khi gạt nối `GND` hoặc bật từ App/Web, kèm cơ chế cứu hộ giữ `BOOT` khi nhấn `RST`.
+  - Đọc điện áp & `% pin` LiPo qua cầu phân áp trên **GPIO 1**, tự phát hiện khi chưa gắn trở phân áp và cho phép **hiệu chuẩn (`Calib`) điện áp thực tế** trực tiếp từ App/Web (lưu NVS).
+  - **Eco Mode Wi-Fi**: Tự động tắt radio Wi-Fi & hạ xung CPU xuống **80 MHz** sau 3–15 phút rảnh (khi tắt Telegram), giúp kéo dài thời lượng pin 350 mAh gấp 2–3 lần; nhấn đúp nút `BOOT` để đánh thức Wi-Fi.
+  - **Công tắc gạt 2 dây `GPIO 3 ↔ GND` ưu tiên cao nhất**: Bật RTC Pull-up nội, debounce nhanh (`~40 ms`) và hiển thị màn hình tắt nguồn `<= 450 ms` rồi về **Deep Sleep** ngay cả khi đang giữa vòng lặp kết nối Wi-Fi (qua `smartDelayCheckSwitch()`). Tự động kích hoạt khi gạt nối `GND` hoặc bật từ App/Web, kèm cơ chế cứu hộ giữ `BOOT` khi nhấn `RST`.
+- **Album / Bộ sưu tập dùng chung kho ảnh (`/albums.json`)**: Lưu danh sách tham chiếu tới các tệp ảnh sẵn có trên `LittleFS` (**0 KB nhân bản ảnh**), hỗ trợ tối đa 12 album / 64 ảnh mỗi album, chu kỳ chiếu & xáo trộn riêng từng album, tự động dọn đường dẫn khi xóa ảnh hoặc xóa FIFO.
+- **Tăng tốc truyền ảnh**: Mở rộng bộ đệm stream `/photo` cho ảnh động `.pfa` và gắn header `Cache-Control: public, max-age=86400, immutable`.
 - **Wi-Fi & Bảo mật (`wifi_mgr`, `web_routes`, `logic_core`)**:
-  - Hoạt động ở chế độ đơn **SoftAP ngẫu nhiên (`Frame_XXXX`)** hoặc **Wi-Fi STA (`http://photoframe.local`)**, tự fallback về AP sau 45 giây nếu mất mạng nhà.
+  - Hoạt động ở chế độ đơn **SoftAP ngẫu nhiên (`Frame_XXXX`)** hoặc **Wi-Fi STA (`http://photoframe.local`)**, tự fallback về AP sau 45 giây nếu mất kết nối Wi-Fi.
   - Đặt `PORTAL_FAKE_INTERNET = 0` để Android hiển thị popup giữ kết nối ổn định thay vì tự ngắt.
   - Ghép đôi thiết bị bằng **QR Code + PIN 6 số** (khóa tối đa `5` lần nhập sai, lưu tối đa `10` thiết bị kiểu FIFO).
-  - Bắt buộc xác thực `X-Frame-Key` đối với **Wi-Fi OTA (`/api/ota`)** ở mọi chế độ và đối với toàn bộ API khi đang dùng Wi-Fi STA.
+  - So sánh `X-Frame-Key` kiểu **constant-time**, cơ chế **Panic Lockout (HTTP `429` khóa 120s)** nếu dò key sai liên tiếp (`>= 10` lần/phút), và bắt buộc xác thực đối với **Wi-Fi OTA (`/api/ota`)** ở mọi chế độ cũng như toàn bộ API trên Wi-Fi STA.
 - **Tiện ích thông minh**: Slideshow tự động (lưu trạng thái qua NVS), Ngủ đêm tự động theo giờ **NTP** (không chặn `loop()`), đồng hồ nhỏ góc màn hình (`HH:MM`), cập nhật Firmware không dây **OTA** có thanh tiến trình trực tiếp trên màn hình.
 - **Điều khiển từ xa qua Telegram (`remote_mgr`)**: Đồng bộ ảnh & thiệp chữ từ Telegram (giới hạn Chat ID cho phép, nhường CPU hợp tác khi chờ TLS, chỉ tiến offset sau khi lưu file thành công và tự xóa FIFO nếu đầy Flash).
 
 ### Ứng dụng Flutter (`photoframe_app`) & Web Studio (`web_src/index.html`)
-- **Song ngữ Việt / Anh (`VI / EN`)** đầy đủ.
+- **Song ngữ Việt / Anh (`VI / EN`) đồng bộ với khung ảnh**: Chuyển đổi ngôn ngữ tự động lưu `lang=vi|en` sang khung qua `POST /api/settings` và nhận lại từ `GET /api/gallery`.
 - **Biên tập ảnh & Polaroid**: Cắt xoay tự do trên khung vuông `240×240`, bảng pha màu HSV/Hex tùy chọn, khung **Viền Polaroid**, viết chữ hoặc ký tên trực tiếp trên bàn vẽ tay 0px-slop, tách riêng trạng thái ghi chú có khung và không khung.
-- **Mini GIF Studio**: Tách khung hình RGB từ GIF/WebP hoặc ghép `2–12` ảnh thành tệp `.pfa`, hỗ trợ zoom/pan/căn khung (`Top / Center / Bottom`), bộ lọc nhanh (*Anime rực rỡ*, *Ấm áp*, *Vintage*, *Đen trắng*) và *IPS Deep Black*.
-- **Thiệp lời nhắn 240×240 (`Sticky Note`)**: Render sẵn chữ Tiếng Việt có dấu & emoji thành ảnh JPEG 4:4:4 sắc nét để gửi qua LAN hoặc Telegram.
-- **Quản trị thiết bị**: Quét QR ghép đôi tự động nối Wi-Fi AP, cài đặt Wi-Fi nhà, xoay màn, ngủ đêm NTP, xem `% pin` / trạng thái công tắc `GPIO 3`, và chọn file `.bin` nạp **OTA qua Wi-Fi**.
+- **Bộ chọn góc xoay trực quan**: Thay dropdown chữ bằng 4 nút biểu tượng vuông có vạch cạnh trên + mũi tên xoay (`0° / 90° / 180° / 270°`) trên cả App và Web Studio.
+- **Thư viện ảnh cache đĩa & Album / Bộ sưu tập**: Cache thumbnail xuống đĩa kèm khử trùng lặp request giúp tải ảnh tức thì; tạo/xóa **Album** (dùng chung kho ảnh — **0 KB nhân bản**), kéo-thả hoặc chạm gán ảnh, hẹn giờ chiếu & xáo trộn riêng từng album.
+- **Mini GIF Studio**: Tách khung hình RGB từ GIF/WebP hoặc ghép `2–12` ảnh thành tệp `.pfa`, hỗ trợ zoom/pan/căn khung (`Top / Center / Bottom`), bộ lọc nhanh (*Rực rỡ* / *Vivid*, *Ấm áp*, *Vintage*, *Đen trắng*) và *IPS Deep Black*.
+- **Thiệp lời nhắn 240×240 (`Sticky Note`) có xem trước trực tiếp**: Render xem trước khớp chuẩn `sticky_note_renderer.dart` (chữ Tiếng Việt có dấu & emoji, JPEG 4:4:4 sắc nét) trước khi gửi qua LAN hoặc Telegram.
+- **Giao diện Studio tối có chiều sâu (`v2.5.1`)**: Bổ sung gradient bề mặt tinh tế, đổ bóng mềm, viền sáng cạnh trên và hiệu ứng phát sáng dịu trên thẻ đang chọn, khu vực kéo-thả Album và thẻ xoay màn hình.
+- **Quản trị thiết bị**: Quét QR ghép đôi tự động nối Wi-Fi AP, nút **QR Wi-Fi** nhanh trên Web/App, cài đặt Wi-Fi, xoay màn, ngủ đêm NTP, bật **Eco Wi-Fi**, **hiệu chuẩn điện áp pin**, **cảnh báo pin yếu (`<= 15%`)**, thanh **tiến trình `%`** khi gửi ảnh/GIF & nạp **OTA qua Wi-Fi**.
 
 ---
 
@@ -102,20 +116,37 @@ PhotoFrame/
 
 | Thao tác nút `BOOT` (`GPIO 0`) | Chức năng |
 | :--- | :--- |
-| **Nhấn nhả 1 lần** (màn chính) | Hiện thanh trạng thái **`Pin: XX% (X.XXV)`** trong 5 giây |
-| **Nhấn đúp 2 lần** (màn chính) | Mở **Menu hệ thống** (`[1. QR Ket noi App]` / `[2. Xoa Key]`) |
-| **Nhấn 1 lần** (trong Menu) | Chuyển mục đang chọn (hoặc đóng QR nếu đang mở QR) |
-| **Nhấn giữ 3 giây** (trong Menu) | Xác nhận mở mã QR + PIN 6 số, hoặc xóa toàn bộ Key đã ghép đôi |
+| **Nhấn nhả 1 lần** (màn chính) | Trượt popup **`Pin: XX% (X.XXV)`** từ cạnh trên trong 5 giây (không nháy; khóa nhấn đơn suốt 5s popup hiện) rồi trượt lên |
+| **Nhấn đúp 2 lần** (màn chính) | Tự bật lại Wi-Fi (nếu đang Eco) và mở **Menu hệ thống** 4 mục (`1. QR App` / `2. QR Wi-Fi` / `3. Xoa Key` / `4. Reset cai dat`) kèm thanh thông tin Wi-Fi |
+| **Nhấn `< 400 ms`** (trong Menu / QR Wi-Fi) | Chuyển mục đang chọn; trong **QR Wi-Fi** sẽ trượt ngang mượt giữa Trang 1 (AP) → Trang 2 (Wi-Fi đã lưu nếu có) → đóng QR |
+| **Nhấn giữ `>= 400 ms`** (trong Menu) | Hiện thanh tiến trình (tính `0%` từ `400 ms` tới `100%`) để mở QR App + PIN 6 số, mở QR Wi-Fi, xóa toàn bộ Key đã ghép đôi, hoặc Reset NVS (giữ ảnh) |
 | **Nhấn `RST` + giữ `BOOT`** | Mở khóa tạm thời chế độ công tắc gạt `GPIO 3` (khi chưa hàn công tắc) |
 
 | Lệnh Telegram | Tác dụng |
 | :--- | :--- |
 | `/help` | Xem danh sách lệnh hỗ trợ |
-| `/status` | Báo phiên bản, Wi-Fi, `% pin` & điện áp, số ảnh, dung lượng trống, giờ NTP |
+| `/status` | Báo phiên bản, Wi-Fi, `% pin` & điện áp, Eco Mode, số ảnh, dung lượng trống, giờ NTP |
+| `/next` / `/prev` | Chuyển nhanh tới ảnh kế tiếp hoặc quay lại ảnh trước |
 | `/bright <0-100>` | Chỉnh độ sáng màn hình (lưu NVS) |
 | `/slide on \| off` | Bật hoặc tắt trình chiếu ảnh |
 | `/rot <0\|90\|180\|270>` | Xoay chiều hiển thị màn hình |
 | `/night on \| off` | Bật hoặc tắt chế độ Ngủ đêm NTP |
+| `/reboot` | Khởi động lại khung ảnh từ xa |
+
+---
+
+## API HTTP nội bộ (`v2.5.1`)
+
+| Endpoint | Method | Ghi chú |
+| :--- | :--- | :--- |
+| `/api/info` | `GET` | Thông tin công khai (AP SSID, trạng thái STA, `lang`) |
+| `/api/gallery` | `GET` | Danh sách ảnh, dung lượng, pin, cài đặt, `lang`, `activeAlbumId` |
+| `/api/settings` | `POST` | Lưu `rot`, `lang=vi\|en`, `clock`, `pwrSwitch`, `ecoMode`, `night`, `batCalMv` |
+| `/api/albums` | `GET` | Trả về `{"activeAlbumId":"...","albums":[{"id","name","photos","slideSec","random"}]}` |
+| `/api/albums/save` | `POST` | Lưu `/albums.json` nguyên tử (body JSON hoặc field `data`, tối đa `8192 B`, 12 album, 64 ảnh/album) |
+| `/api/slideshow` | `POST` | Bật/tắt trình chiếu với `state`, `sec`, `random` và tham số tùy chọn `album=<id>` |
+| `/api/qr?mode=app\|wifi\|off` | `POST` | Hiển thị QR ghép đôi App, QR Wi-Fi (Trang 1: AP, Trang 2: Wi-Fi đã lưu nếu có), hoặc tắt QR |
+| `/photo?name=...` | `GET` | Trả ảnh JPEG/BMP hoặc frame 0 của `.pfa` kèm `Cache-Control: immutable` |
 
 ---
 

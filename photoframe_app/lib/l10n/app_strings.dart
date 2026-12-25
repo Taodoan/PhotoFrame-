@@ -56,7 +56,7 @@ class AppStrings {
       : '📸 Editing frameless photo note (saved separately from Polaroid)';
   String get filterSectionLabel => isVi ? 'Bộ lọc màu nhanh' : 'Quick Color Filters';
   String get filterNone => isVi ? 'Gốc' : 'Original';
-  String get filterVivid => isVi ? 'Anime rực rỡ' : 'Anime Vivid';
+  String get filterVivid => isVi ? 'Rực rỡ' : 'Vivid';
   String get filterWarm => isVi ? 'Ấm áp' : 'Warm';
   String get filterVintage => isVi ? 'Vintage' : 'Vintage';
   String get filterBw => isVi ? 'Đen trắng' : 'B&W';
@@ -128,6 +128,9 @@ class AppStrings {
   String get sendingRemote => isVi ? 'Đang gửi qua mạng...' : 'Sending remotely...';
   String get uploading =>
       isVi ? 'Đang gửi vào khung...' : 'Uploading to Frame...';
+  String uploadingPct(int pct) => isVi
+      ? 'Đang gửi vào khung: $pct%'
+      : 'Uploading to Frame: $pct%';
   String get connectToUpload =>
       isVi ? 'Kết nối khung để gửi LAN' : 'Connect Frame for LAN';
   String get choosePhotoFirst =>
@@ -164,17 +167,18 @@ class AppStrings {
   String get pairSectionTitle =>
       isVi ? 'GHÉP ĐÔI BẢO MẬT (QR HOẶC MÃ PIN)' : 'SECURITY PAIRING (QR OR PIN)';
   String get pairHint => isVi
-      ? 'Trên khung ảnh: giữ nút BOOT 3 giây để hiện mã QR & PIN 6 số (nếu khung chưa có Wi-Fi, quét mã sẽ tự nối cả Wi-Fi lẫn App).'
-      : 'On Frame: hold BOOT for 3s to show QR & 6-digit PIN (auto-connects both Wi-Fi & App if Frame is offline).';
+      ? 'Trên khung ảnh: nhấn đúp (2 lần) nút BOOT để vào Menu -> giữ 3s mở mã QR & PIN 6 số (nếu khung chưa có Wi-Fi, quét mã sẽ tự nối cả Wi-Fi lẫn App).'
+      : 'On Frame: double-click BOOT for Menu -> hold 3s to show QR & 6-digit PIN (auto-connects both Wi-Fi & App if Frame is offline).';
   String get pinInputHint => isVi ? 'Mã PIN 6 số' : '6-digit PIN';
   String get verifyPinBtn => isVi ? 'Ghép đôi PIN' : 'Verify PIN';
   String get remoteQrTitle =>
       isVi ? 'HIỂN THỊ MÃ QR LÊN MÀN HÌNH KHUNG' : 'SHOW QR ON FRAME SCREEN';
   String get showAppQr => isVi ? 'Hiện QR Kết nối' : 'Show Connect QR';
+  String get showWifiQr => isVi ? 'Hiện QR Wi-Fi' : 'Show Wi-Fi QR';
   String get hideQr => isVi ? 'Tắt QR' : 'Close QR';
   String get homeWifiTitle => isVi
-      ? 'WI-FI NHÀ & MDNS (http://photoframe.local)'
-      : 'HOME WI-FI & MDNS (http://photoframe.local)';
+      ? 'WI-FI & MDNS (http://photoframe.local)'
+      : 'WI-FI & MDNS (http://photoframe.local)';
   String get scanWifiBtn => isVi ? 'Quét mạng Wi-Fi' : 'Scan Wi-Fi';
   String get selectScannedWifi =>
       isVi ? 'Chọn mạng Wi-Fi tìm thấy' : 'Select scanned network';
@@ -278,8 +282,8 @@ class AppStrings {
       ? 'Không gọi được tới Khung ảnh'
       : 'Cannot Reach PhotoFrame';
   String unreachableFrameBody(Object err, String ip) => isVi
-      ? '$err\n\nKhung ảnh đang ở mạng Wi-Fi LAN ($ip). Hãy đảm bảo điện thoại đang nối cùng mạng Wi-Fi nhà với khung ảnh rồi quét lại.'
-      : '$err\n\nFrame is on LAN Wi-Fi ($ip). Make sure your phone is connected to the same home Wi-Fi network, then scan again.';
+      ? '$err\n\nKhung ảnh đang ở mạng Wi-Fi LAN ($ip). Hãy đảm bảo điện thoại đang nối cùng mạng Wi-Fi với khung ảnh rồi quét lại.'
+      : '$err\n\nFrame is on LAN Wi-Fi ($ip). Make sure your phone is connected to the same Wi-Fi network, then scan again.';
   String frameInApModeReason(String ap) => isVi
       ? 'Khung ảnh đang phát Wi-Fi trực tiếp ($ap).'
       : 'Frame is broadcasting direct Wi-Fi AP ($ap).';
@@ -380,13 +384,13 @@ class AppStrings {
   String get saveWifiErrorPrefix =>
       isVi ? 'Lỗi lưu Wi-Fi' : 'Save Wi-Fi failed';
   String get connectingHomeWifiToast => isVi
-      ? 'Đang nối Wi-Fi nhà... Chờ ~9 giây'
-      : 'Connecting to home Wi-Fi... Wait ~9s';
+      ? 'Đang nối Wi-Fi... Chờ ~9 giây'
+      : 'Connecting to Wi-Fi... Wait ~9s';
   String get clearWifiErrorPrefix =>
       isVi ? 'Lỗi xóa Wi-Fi' : 'Clear Wi-Fi failed';
   String get clearedHomeWifiToast => isVi
-      ? 'Đã xóa Wi-Fi nhà. Khung chuyển sang chế độ AP.'
-      : 'Cleared home Wi-Fi. Frame switched to AP mode.';
+      ? 'Đã xóa Wi-Fi. Khung chuyển sang chế độ AP.'
+      : 'Cleared Wi-Fi. Frame switched to AP mode.';
 
   String frameRemoteStatusLine(String raw) {
     if (isVi) return 'Trạng thái Khung: $raw';
@@ -506,6 +510,77 @@ class AppStrings {
   String get sentStickyLanToast => isVi
       ? '✨ Đã gửi thẻ lời nhắn lên khung ảnh!'
       : '✨ Sent Sticky Note card to Frame!';
+  String get stickyPreviewLabel =>
+      isVi ? 'Xem trước 240×240' : '240×240 Live Preview';
+  String get stickyPreviewPlaceholder =>
+      isVi ? 'Nhập lời nhắn để xem trước...' : 'Type a note to preview...';
+
+  // v2.5.0 Collections / Albums (Shared Photo Store)
+  String get albumsBoxTitle => isVi ? 'HỘP BỘ SƯU TẬP' : 'COLLECTIONS';
+  String get sharedLibraryBadge => isVi
+      ? 'Kho ảnh chung • 0 KB nhân bản'
+      : 'Shared library • 0 KB duplicated';
+  String get sharedLibraryShort => isVi ? '0 KB nhân bản' : '0 KB dup';
+  String get newAlbumBtn => isVi ? 'Tạo mới' : 'New';
+  String get createAlbumTitle =>
+      isVi ? 'Tạo bộ sưu tập mới' : 'New Collection';
+  String get renameAlbumTitle =>
+      isVi ? 'Đổi tên bộ sưu tập' : 'Rename Collection';
+  String get albumNameHint =>
+      isVi ? 'VD: Du lịch, Gia đình...' : 'e.g. Vacation, Family...';
+  String get albumEmptyHint => isVi
+      ? 'Chưa có bộ sưu tập. Bấm "Tạo mới" rồi kéo ảnh từ kho chung vào đây — 0 KB nhân bản!'
+      : 'No collections yet. Tap "New" and drag photos from the shared library — 0 KB duplicated!';
+  String get albumDragHint => isVi
+      ? 'Nhấn giữ & kéo ảnh từ kho bên dưới thả vào bộ sưu tập'
+      : 'Long-press & drag photos below onto a collection';
+  String albumPhotoCount(int n) =>
+      isVi ? '$n ảnh' : (n == 1 ? '1 photo' : '$n photos');
+  String get playAlbumBtn => isVi ? 'Chạy bộ sưu tập' : 'Play Album';
+  String get stopAlbumBtn => isVi ? 'Dừng bộ sưu tập' : 'Stop Album';
+  String get playAllPhotosBtn => isVi ? 'Chiếu tất cả' : 'Play All';
+  String get playingAlbumTag => isVi ? 'Đang chiếu' : 'Playing';
+  String get addPhotosToAlbumBtn => isVi ? 'Chọn ảnh' : 'Pick Photos';
+  String get pickPhotosTitle =>
+      isVi ? 'Thêm ảnh vào bộ sưu tập' : 'Add Photos to Collection';
+  String get albumRemoveRefNote => isVi
+      ? 'Gỡ khỏi bộ sưu tập chỉ bỏ liên kết, không xóa ảnh gốc trên Flash.'
+      : 'Removing only drops the reference — Flash file stays safe.';
+  String deleteAlbumTitle(String name) =>
+      isVi ? 'Xóa bộ sưu tập "$name"?' : 'Delete "$name"?';
+  String get deleteAlbumBody => isVi
+      ? 'Các ảnh gốc trong kho dùng chung trên khung vẫn được giữ nguyên 100%.'
+      : 'All original photos in the shared Frame library stay 100% intact.';
+  String addedToAlbumToast(String album) =>
+      isVi ? 'Đã thêm ảnh vào "$album"' : 'Added photo to "$album"';
+  String alreadyInAlbumToast(String album) =>
+      isVi ? 'Ảnh đã có trong "$album"' : 'Photo already in "$album"';
+  String get albumNeedTwoPhotos => isVi
+      ? 'Bộ sưu tập cần ít nhất 2 ảnh trên khung để trình chiếu.'
+      : 'Collection needs at least 2 photos on Frame to play.';
+  String get albumOrderSequential => isVi ? 'Tuần tự' : 'Sequential';
+  String get albumOrderShuffle => isVi ? 'Ngẫu nhiên' : 'Shuffle';
+  String get albumIntervalLabel => isVi ? 'Chu kỳ' : 'Interval';
+  String get albumOrderLabel => isVi ? 'Thứ tự' : 'Order';
+  String get saveBtn => isVi ? 'Lưu' : 'Save';
+  String get renameBtn => isVi ? 'Đổi tên' : 'Rename';
+  String get doneBtn => isVi ? 'Xong' : 'Done';
+  String get dropHereLabel => isVi ? 'Thả để thêm' : 'Drop to add';
+  String get albumEmptyPhotosHint => isVi
+      ? 'Chưa có ảnh nào. Bấm "Chọn ảnh" hoặc kéo ảnh vào hộp bộ sưu tập.'
+      : 'No photos yet. Tap "Pick Photos" or drag photos onto this collection.';
+  String get moveUpTip => isVi ? 'Đưa lên' : 'Move up';
+  String get moveDownTip => isVi ? 'Đưa xuống' : 'Move down';
+  String get removeFromAlbumTip =>
+      isVi ? 'Gỡ khỏi bộ sưu tập' : 'Remove from collection';
+  String get albumLimitToast => isVi
+      ? 'Tối đa 12 bộ sưu tập trên khung.'
+      : 'Maximum 12 collections on Frame.';
+  String get albumPhotoLimitToast => isVi
+      ? 'Tối đa 64 ảnh mỗi bộ sưu tập.'
+      : 'Maximum 64 photos per collection.';
+  String get albumSaveErrorPrefix =>
+      isVi ? 'Lỗi lưu bộ sưu tập' : 'Save collection failed';
 
   // Phase 2: Mini GIF Crop / Zoom / Framing
   String get gifFramingLabel =>
@@ -558,4 +633,45 @@ class AppStrings {
       ? 'Chân GPIO 3 chưa nối xuống GND. Nếu bật chế độ công tắc gạt ngay bây giờ, khung sẽ hiểu công tắc đang TẮT và ngủ sâu luôn cho đến khi bạn nối GPIO 3 với GND (hoặc bấm RST + giữ BOOT để mở khóa).\n\nBạn vẫn muốn bật ngay chứ?'
       : 'GPIO 3 is not shorted to GND right now. Enabling slide-switch mode now will immediately put the Frame into Deep Sleep until GPIO 3 is connected to GND (or press RST + hold BOOT to disarm).\n\nEnable anyway?';
   String get enableNowBtn => isVi ? 'Bật & Ngủ ngay' : 'Enable & Sleep';
+
+  // Phase 4: Eco Wi-Fi Auto-Off, Battery Calibration, Low Battery Alert
+  String get ecoModeTitle => isVi
+      ? '🍃 Tự tắt Wi-Fi khi rảnh (Eco Mode)'
+      : '🍃 Wi-Fi Auto-Off When Idle (Eco Mode)';
+  String ecoModeSub(int mins, bool telegramEnabled) {
+    if (telegramEnabled) {
+      return isVi
+          ? 'Đang bật nhận ảnh Telegram từ xa nên Wi-Fi luôn thức. Tắt Telegram để tự ngắt Wi-Fi sau ${mins}p rảnh (nhấn đúp BOOT để bật lại).'
+          : 'Remote Telegram relay is ON so Wi-Fi stays awake. Turn off Telegram to sleep Wi-Fi after ${mins}m idle (double-click BOOT to wake).';
+    }
+    return isVi
+        ? 'Tắt Wi-Fi & hạ CPU 80MHz sau ${mins}p không thao tác (tăng gấp 2-3x pin). Nhấn đúp nút BOOT để bật lại.'
+        : 'Turns off Wi-Fi & drops CPU to 80MHz after ${mins}m idle (2-3x battery). Double-click BOOT to wake Wi-Fi.';
+  }
+
+  String get ecoTimeoutLabel =>
+      isVi ? 'Thời gian chờ tắt Wi-Fi' : 'Idle timeout';
+  String ecoMinutesOpt(int m) => isVi ? '${m}p' : '${m}m';
+
+  String get batCalibBtn => isVi ? 'Calib' : 'Calib';
+  String get batCalibTitle =>
+      isVi ? '📏 Hiệu chuẩn điện áp Pin (ADC)' : '📏 Calibrate Battery Voltage (ADC)';
+  String batCalibHint(String currentV) => isVi
+      ? 'Khung đang đọc: $currentV V.\nĐo thực tế 2 cực pin bằng đồng hồ VOM rồi nhập vào đây (3.00 – 4.50 V), hoặc bấm "Mặc định" để dùng hệ số gốc.'
+      : 'Frame reads: $currentV V.\nMeasure battery terminals with a multimeter (3.00 – 4.50 V), or tap "Default" to reset.';
+  String get batCalibFieldLabel =>
+      isVi ? 'Điện áp thực tế (Volt)' : 'Measured voltage (Volt)';
+  String get batCalibResetBtn => isVi ? 'Mặc định' : 'Default';
+  String get batCalibInvalidMsg => isVi
+      ? 'Vui lòng nhập điện áp từ 3.00 đến 4.50 V!'
+      : 'Please enter a voltage between 3.00 and 4.50 V!';
+  String get batCalibSuccessToast => isVi
+      ? '✅ Đã hiệu chuẩn lại thông số đọc pin!'
+      : '✅ Battery voltage calibration updated!';
+  String get batCalibErrorPrefix =>
+      isVi ? 'Lỗi hiệu chuẩn pin' : 'Battery calibration failed';
+
+  String lowBatteryBanner(int pct, String vStr) => isVi
+      ? '⚠️ Pin yếu ($pct% • $vStr V) — Hãy cắm sạc USB-C cho móc khóa!'
+      : '⚠️ Low battery ($pct% • $vStr V) — Please plug in USB-C charger!';
 }

@@ -9,7 +9,8 @@
 #define TFT_RST_PIN     15
 #define TFT_BL_PIN      16
 #define BUTTON_BOOT_PIN 0
-#define BOOT_HOLD_MS    3000       // Giữ nút BOOT 3 giây để kích hoạt mục đang chọn
+#define BOOT_HOLD_THRESHOLD_MS 400UL // Nguong xac nhan nhan giu (0..399ms = click, >=400ms = giu)
+#define BOOT_HOLD_MS           3000UL // Tong thoi gian giu (400ms + 2600ms chay thanh = 3000ms)
 #define MENU_TIMEOUT_MS 15000      // Tự thoát menu sau 15 giây nếu không thao tác
 
 // ---------------- TINH CHỈNH SPI ----------------
@@ -19,7 +20,7 @@
 // ---------------- CHẾ ĐỘ PORTAL & WI-FI ----------------
 #define PORTAL_FAKE_INTERNET 0     // 0 = trung thực báo không có Internet để Android hiện popup giữ kết nối ổn định, không tự đá văng
 #define AP_TX_POWER        WIFI_POWER_11dBm    // Công suất phát AP 11 dBm ổn định (tăng lên WIFI_POWER_15dBm nếu sóng yếu)
-#define STA_TX_POWER       WIFI_POWER_19_5dBm  // Công suất tối đa khi bắt Wi-Fi nhà
+#define STA_TX_POWER       WIFI_POWER_19_5dBm  // Cong suat toi da khi bat Wi-Fi
 #define WIFI_SSID       "ESP32S2_Frame"
 #define WIFI_PASS       "12345678"
 #define MDNS_HOSTNAME   "photoframe"
@@ -34,10 +35,19 @@
 #define MAX_PIN_ATTEMPTS   5
 #define MAX_PAIRED_DEVICES 10
 
-// ---------------- PHASE 2 & 3: OTA, NTP NIGHT MODE, PIN & DEEP SLEEP ----------------
-#define FW_VERSION          "2.3.0"
-#define NTP_GMT_OFFSET_SEC  (7L * 3600L)
-#define MAX_OTA_SIZE        1310720UL
+// ---------------- PHASE 2, 3 & 4: OTA, NTP NIGHT MODE, PIN, ECO WI-FI & BẢO MẬT ----------------
+#define FW_VERSION           "2.5.1"
+#define MAX_ALBUMS_JSON      8192
+#define MAX_ALBUMS           12
+#define MAX_PHOTOS_PER_ALBUM 64
+#define POWER_SWITCH_OFF_DEBOUNCE_MS 40UL
+#define POWER_SWITCH_OFF_SPLASH_MS   300UL
+#define NTP_GMT_OFFSET_SEC   (7L * 3600L)
+#define MAX_OTA_SIZE         1310720UL
+#define DEFAULT_ECO_IDLE_MIN 5
+#define AUTH_MAX_FAILS       10
+#define AUTH_FAIL_WINDOW_MS  60000UL
+#define AUTH_LOCKOUT_MS      120000UL
 
 // Cấu hình phần cứng Móc khóa chạy Pin (an toàn khi chưa hàn linh kiện)
 #define TFT_VCC_PIN_1       4          // 2 chân RTC GPIO đấu song song cấp VCC cho màn ST7789 (40mA drive/chân)

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../l10n/app_strings.dart';
 import '../utils/image_processor.dart';
+import 'glossy_surface.dart';
 
 class _HandStroke {
   final List<Offset> points;
@@ -124,6 +125,7 @@ class StoryEditorCard extends StatefulWidget {
   final bool canUpload;
   final bool canSendRemote;
   final bool uploading;
+  final double uploadProgress;
   final bool sendingRemote;
   final Future<void> Function(Uint8List mediaBytes, {required String filename})
   onUpload;
@@ -138,6 +140,7 @@ class StoryEditorCard extends StatefulWidget {
     required this.canUpload,
     required this.canSendRemote,
     required this.uploading,
+    this.uploadProgress = 0.0,
     required this.sendingRemote,
     required this.onUpload,
     required this.onSendRemote,
@@ -2421,6 +2424,14 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
         ],
 
         const SizedBox(height: 14),
+        if (widget.uploading) ...[
+          LinearProgressIndicator(
+            value: widget.uploadProgress.clamp(0.0, 1.0),
+            minHeight: 6,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          const SizedBox(height: 8),
+        ],
         Row(
           children: [
             Expanded(
@@ -2440,7 +2451,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
                     : const Icon(Icons.bolt),
                 label: Text(
                   widget.uploading
-                      ? s.uploading
+                      ? s.uploadingPct((widget.uploadProgress * 100).round().clamp(0, 100))
                       : (widget.canUpload
                             ? s.sendGifToFrame
                             : s.connectToUpload),
@@ -2492,11 +2503,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
 
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF131721),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
+      decoration: glossyCardDecoration(radius: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2753,6 +2760,14 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
               _buildExportTools(s),
 
             const SizedBox(height: 14),
+            if (widget.uploading) ...[
+              LinearProgressIndicator(
+                value: widget.uploadProgress.clamp(0.0, 1.0),
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              const SizedBox(height: 8),
+            ],
 
             // 4. Primary Send Actions (LAN + Remote Internet)
             Row(
@@ -2775,7 +2790,7 @@ class _StoryEditorCardState extends State<StoryEditorCard> {
                         : const Icon(Icons.bolt),
                     label: Text(
                       widget.uploading
-                          ? s.uploading
+                          ? s.uploadingPct((widget.uploadProgress * 100).round().clamp(0, 100))
                           : (widget.canUpload
                                 ? s.sendToFrame
                                 : s.connectToUpload),

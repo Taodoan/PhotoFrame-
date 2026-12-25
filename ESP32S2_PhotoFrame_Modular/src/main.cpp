@@ -5,7 +5,7 @@
       app_state.h     : Biến trạng thái dùng chung
       display_mgr.*   : LovyanGFX ST7789, Deep Black, PWM Fade, QR Code
       storage_mgr.*   : LittleFS & quản lý file ảnh
-      wifi_mgr.*      : SoftAP Random, Wi-Fi nhà (STA + mDNS), nút BOOT
+      wifi_mgr.*      : SoftAP Random, Wi-Fi (STA + mDNS), nút BOOT
       web_ui.h        : Giao diện Web Studio (PROGMEM)
       web_routes.*    : Các HTTP API & xử lý Upload
 */
@@ -37,6 +37,8 @@ uint16_t slideshowSec = 5;
 uint32_t slideshowIntervalMs = 5000;
 uint32_t lastSlideshowAt = 0;
 uint8_t currentBrightness = 80;
+String activeAlbumId = "";
+bool uiLangEn = false;
 
 String apSsid = "";
 String apPass = "";
@@ -51,8 +53,11 @@ bool pendingWifiConnect = false;
 BootMenuState bootMenuState = MENU_NONE;
 uint32_t bootMenuAt = 0;
 volatile QrMode qrMode = QR_NONE;
+volatile int pendingQrMode = -1;
 volatile bool triggerQrClose = false;
 volatile bool triggerPairSuccess = false;
+uint8_t wifiQrPage = 0;
+bool tempApForQr = false;
 uint32_t qrShownAt = 0;
 static uint32_t pairSuccessUntil = 0;
 String currentPairPin = "";
@@ -81,6 +86,15 @@ uint32_t powerSwitchGraceUntil = 0;
 bool isDisplayReady = false;
 bool isOtaInProgress = false;
 
+float batDividerRatio = BAT_DIVIDER_RATIO;
+bool ecoModeEnabled = false;
+uint16_t ecoIdleMin = DEFAULT_ECO_IDLE_MIN;
+bool wifiEcoSleeping = false;
+uint32_t lastActivityAt = 0;
+uint8_t authFailCount = 0;
+uint32_t authFailWindowStart = 0;
+uint32_t authLockedUntil = 0;
+
 static uint32_t lastNightCheckAt = 0;
 static uint8_t lastClockBadgeMin = 255;
 
@@ -90,7 +104,9 @@ static void tickNightModeAndClock() {
   lastNightCheckAt = now;
 
   if (evaluateNightModeNow()) {
-    refreshBacklightNow();
+    if (!isBatteryOverlayVisible() && bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+      smoothBacklightTo(getEffectiveBrightness(), 180);
+    }
     if (!isNightDimActive && clockOverlayEnabled &&
         bootMenuState == MENU_NONE && qrMode == QR_NONE && !isAnimationPlaying()) {
       drawCornerClockBadge();
@@ -112,9 +128,18 @@ void setup() {
   delay(80);
   pinMode(BUTTON_BOOT_PIN, INPUT_PULLUP);
 
-  // 1. Khôi phục cấu hình từ NVS (mở sớm để kiểm tra cờ công tắc gạt nguồn GPIO 3)
+  // 1. Khôi phục cấu hình từ NVS (mở sớm để kiểm tra cờ công tắc gạt nguồn GPIO 3 & Calib pin)
   prefs.begin("photoframe", false);
   powerSwitchArmed = prefs.getBool("pwr_sw", false);
+  batDividerRatio = prefs.getFloat("bat_ratio", BAT_DIVIDER_RATIO);
+  if (isnan(batDividerRatio) || batDividerRatio < 1.50f || batDividerRatio > 3.00f) {
+    batDividerRatio = BAT_DIVIDER_RATIO;
+  }
+  ecoModeEnabled = prefs.getBool("eco_en", false);
+  ecoIdleMin = prefs.getUShort("eco_min", DEFAULT_ECO_IDLE_MIN);
+  if (ecoIdleMin < 1 || ecoIdleMin > 60) {
+    ecoIdleMin = DEFAULT_ECO_IDLE_MIN;
+  }
   initPowerAndDisplayRails();
 
   currentBrightness = prefs.getUChar("bright", 80);
@@ -123,6 +148,9 @@ void setup() {
   if (slideshowSec < 3 || slideshowSec > 600) slideshowSec = 5;
   slideshowIntervalMs = (uint32_t)slideshowSec * 1000UL;
   slideshowRandom = prefs.getBool("slide_rnd", false);
+  activeAlbumId = prefs.getString("slide_alb", "");
+  String savedLang = prefs.getString("lang", "vi");
+  uiLangEn = (savedLang == "en");
   staSsid = prefs.getString("sta_ssid", "");
   staPass = prefs.getString("sta_pass", "");
   apSsid = prefs.getString("ap_ssid", "");
@@ -157,12 +185,15 @@ void setup() {
   if (LittleFS.exists("/upload.tmp")) {
     LittleFS.remove("/upload.tmp");
   }
+  if (LittleFS.exists("/albums.tmp")) {
+    LittleFS.remove("/albums.tmp");
+  }
   std::vector<String> photos = listPhotos();
   if (activeFile.isEmpty() || !LittleFS.exists(activeFile)) {
     activeFile = photos.empty() ? String("") : photos.front();
     if (!activeFile.isEmpty()) prefs.putString("active", activeFile);
   }
-  if (savedSlide && photos.size() >= 2) {
+  if (savedSlide && getSlideshowPhotoPool().size() >= 2) {
     slideshowEnabled = true;
   } else {
     slideshowEnabled = false;
@@ -175,29 +206,33 @@ void setup() {
   initWiFiAndPortal();
   setupWebRoutes();
 
-  if (!staConnected) {
-    showNetworkSplash(apSsid.c_str(), WiFi.softAPIP().toString().c_str(), TFT_CYAN);
-    delay(1500);
+  if (!staConnected && staSsid.isEmpty()) {
+    showNetworkSplash(tr("Che do Phat Wi-Fi", "AP Hotspot Mode"), apSsid.c_str(), TFT_CYAN);
+    smartDelayCheckSwitch(1500);
   }
 
   // 5. Hiển thị ảnh hiện tại
   if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
     renderPhoto(activeFile, true, false);
   } else {
-    showStatus("Frame Ready", TFT_GREEN);
+    showStatus(tr("San sang", "Frame Ready"), TFT_GREEN);
   }
   lastSlideshowAt = millis();
+  lastActivityAt = millis();
 }
 
 void loop() {
   checkPowerSwitch();
   checkBootButton();
   checkWiFiWatchdog();
+  checkWifiEcoMode();
 
-  if (dnsPortalRunning) {
-    dnsServer.processNextRequest();
+  if (!wifiEcoSleeping) {
+    if (dnsPortalRunning) {
+      dnsServer.processNextRequest();
+    }
+    server.handleClient();
   }
-  server.handleClient();
 
   if (triggerPairSuccess) {
     triggerPairSuccess = false;
@@ -205,7 +240,7 @@ void loop() {
     bootMenuState = MENU_NONE;
     currentPairPin = "";
     pairPinFailCount = 0;
-    showStatus("Ghep doi OK!", TFT_GREEN);
+    showStatus(tr("Ghep doi OK!", "Paired OK!"), TFT_GREEN);
     pairSuccessUntil = millis() + 900;
   }
 
@@ -214,7 +249,17 @@ void loop() {
     if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
       renderPhoto(activeFile, false, true);
     } else {
-      showStatus("Frame Ready", TFT_GREEN);
+      showStatus(tr("San sang", "Frame Ready"), TFT_GREEN);
+    }
+  }
+
+  if (pendingQrMode >= 0) {
+    int modeToOpen = pendingQrMode;
+    pendingQrMode = -1;
+    if (modeToOpen == QR_WIFI) {
+      drawWifiQrScreen(0);
+    } else if (modeToOpen == QR_APP_PAIR) {
+      drawAppPairQrScreen();
     }
   }
 
@@ -233,7 +278,7 @@ void loop() {
     if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
       renderPhoto(activeFile, false, true);
     } else {
-      showStatus("Frame Ready", TFT_GREEN);
+      showStatus(tr("San sang", "Frame Ready"), TFT_GREEN);
     }
   }
 
@@ -245,19 +290,13 @@ void loop() {
 
   if (bootMenuState == MENU_NONE && qrMode == QR_NONE) {
     if (batteryOverlayUntil > 0 && (int32_t)(millis() - batteryOverlayUntil) >= 0) {
-      batteryOverlayUntil = 0;
-      refreshBacklightNow();
-      if (!isAnimationPlaying()) {
-        if (!activeFile.isEmpty() && LittleFS.exists(activeFile)) {
-          renderPhoto(activeFile, false, false);
-        } else {
-          showStatus("Frame Ready", TFT_GREEN);
-        }
-      }
+      hideBatteryOverlaySmooth();
     }
     tickNightModeAndClock();
     tickAnimation();
-    tickRemoteSync();
+    if (!wifiEcoSleeping) {
+      tickRemoteSync();
+    }
   }
 
   if (pendingRebootAt > 0 && (int32_t)(millis() - pendingRebootAt) >= 0) {
@@ -266,9 +305,9 @@ void loop() {
     ESP.restart();
   }
 
-  if (bootMenuState == MENU_NONE && qrMode == QR_NONE && slideshowEnabled && (millis() - lastSlideshowAt >= slideshowIntervalMs)) {
+  if (bootMenuState == MENU_NONE && qrMode == QR_NONE && !isBatteryOverlayVisible() && slideshowEnabled && (millis() - lastSlideshowAt >= slideshowIntervalMs)) {
     lastSlideshowAt = millis();
-    std::vector<String> photos = listPhotos();
+    std::vector<String> photos = getSlideshowPhotoPool();
     if (photos.size() >= 2) {
       size_t nextIdx = 0;
       if (slideshowRandom) {

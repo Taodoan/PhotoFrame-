@@ -8,7 +8,7 @@
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 
-static BatteryStatus sCachedBat = {0, 0, false};
+static BatteryStatus sCachedBat = {0, 0, 0, false};
 static uint32_t sLastBatReadAt = 0;
 
 static void releaseRtcHoldIfValid(int pin) {
@@ -99,7 +99,7 @@ static uint8_t lipoMvToPercent(uint16_t mv) {
 }
 
 BatteryStatus readBatteryStatus() {
-  BatteryStatus st = {0, 0, false};
+  BatteryStatus st = {0, 0, 0, false};
 #if BAT_ADC_PIN >= 0
   // Đọc điện áp ở trạng thái trở kháng cao (High-Z) trước để không bị sai số tụ lọc
   uint32_t sumMv = 0;
@@ -108,7 +108,7 @@ BatteryStatus readBatteryStatus() {
     sumMv += analogReadMilliVolts(BAT_ADC_PIN);
   }
   uint32_t pinMv = sumMv / samples;
-  uint32_t batMv = (uint32_t)(pinMv * BAT_DIVIDER_RATIO + 0.5f);
+  uint16_t batMv = computeBatteryMvCore((uint16_t)pinMv, batDividerRatio);
 
   // Kiểm tra nhanh chân thả nổi (chưa hàn trở phân áp): kéo pulldown nhẹ sẽ tụt về ~0mV,
   // còn có cầu 10k-220k từ Pin >=3V vẫn giữ áp >400mV
@@ -120,6 +120,7 @@ BatteryStatus readBatteryStatus() {
   if (pullCheckMv < 200 || pinMv < 1200 || batMv > 4650) {
     st.connected = false;
     st.milliVolts = 0;
+    st.rawPinMv = 0;
     st.percent = 0;
     sCachedBat = st;
     sLastBatReadAt = millis();
@@ -127,12 +128,30 @@ BatteryStatus readBatteryStatus() {
   }
 
   st.connected = true;
-  st.milliVolts = (uint16_t)batMv;
+  st.rawPinMv = (uint16_t)pinMv;
+  st.milliVolts = batMv;
   st.percent = lipoMvToPercent(st.milliVolts);
   sCachedBat = st;
   sLastBatReadAt = millis();
 #endif
   return st;
+}
+
+bool calibrateBatteryFromActualMv(uint16_t actualBatMv) {
+  if (actualBatMv == 0) {
+    batDividerRatio = BAT_DIVIDER_RATIO;
+    prefs.remove("bat_ratio");
+    readBatteryStatus();
+    return true;
+  }
+  BatteryStatus st = readBatteryStatus();
+  if (!st.connected || st.rawPinMv == 0) return false;
+  float ratio = calcCalibratedDividerRatioCore(st.rawPinMv, actualBatMv);
+  if (ratio <= 0.0f) return false;
+  batDividerRatio = ratio;
+  prefs.putFloat("bat_ratio", batDividerRatio);
+  readBatteryStatus();
+  return true;
 }
 
 BatteryStatus getCachedBatteryStatus(bool forceRefresh) {
@@ -209,13 +228,15 @@ void checkPowerSwitch() {
 
   static uint32_t lowSince = 0;
   static uint32_t highSince = 0;
+  static bool sPoweringOff = false;
+  if (sPoweringOff) return;
 
   if (digitalRead(POWER_SWITCH_PIN) == LOW) {
     highSince = 0;
     if (!powerSwitchArmed) {
       if (lowSince == 0) {
         lowSince = now;
-      } else if (now - lowSince >= 100) {
+      } else if (now - lowSince >= 40) {
         // Tự động nhận diện công tắc gạt vừa được gạt sang ON (nối GND)
         powerSwitchArmed = true;
         prefs.putBool("pwr_sw", true);
@@ -227,10 +248,11 @@ void checkPowerSwitch() {
     if (powerSwitchArmed) {
       if (highSince == 0) {
         highSince = now;
-      } else if (now - highSince >= 120) {
+      } else if (now - highSince >= POWER_SWITCH_OFF_DEBOUNCE_MS) {
+        sPoweringOff = true;
         if (isDisplayReady) {
-          showStatus("Tat nguon...", TFT_CYAN);
-          delay(220);
+          showStatus(tr("Tat nguon...", "Power off..."), TFT_CYAN, false);
+          smoothBacklightTo(0, POWER_SWITCH_OFF_SPLASH_MS, false);
         }
         enterKeychainDeepSleep();
       }
@@ -239,4 +261,15 @@ void checkPowerSwitch() {
     }
   }
 #endif
+}
+
+void smartDelayCheckSwitch(uint32_t ms) {
+  uint32_t start = millis();
+  while (true) {
+    checkPowerSwitch();
+    uint32_t elapsed = millis() - start;
+    if (elapsed >= ms) break;
+    uint32_t remain = ms - elapsed;
+    delay(remain > 15 ? 15 : remain);
+  }
 }

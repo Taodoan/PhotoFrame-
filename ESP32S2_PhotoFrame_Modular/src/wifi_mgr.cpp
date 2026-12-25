@@ -2,11 +2,66 @@
 #include "config.h"
 #include "app_state.h"
 #include "display_mgr.h"
+#include "power_mgr.h"
+#include "logic_core.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <esp_system.h>
+#include <esp32-hal-cpu.h>
 
 static uint32_t staLostSince = 0;
+
+void touchNetworkActivity() {
+  lastActivityAt = millis();
+}
+
+void resetAuthLockout() {
+  authFailCount = 0;
+  authFailWindowStart = 0;
+  authLockedUntil = 0;
+}
+
+void enterWifiEcoSleep() {
+  if (wifiEcoSleeping) return;
+  Serial.println("[Eco] Khong co truy cap lau -> Tat Wi-Fi & ha xung CPU 80MHz de tiet kiem pin");
+  if (dnsPortalRunning) {
+    dnsServer.stop();
+    dnsPortalRunning = false;
+  }
+  if (mdnsRunning) {
+    MDNS.end();
+    mdnsRunning = false;
+  }
+  if (apRunning) {
+    WiFi.softAPdisconnect(true);
+    apRunning = false;
+  }
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+  staConnected = false;
+  staLostSince = 0;
+  wifiEcoSleeping = true;
+  setCpuFrequencyMhz(80);
+}
+
+void wakeWifiFromEcoSleep() {
+  if (!wifiEcoSleeping) return;
+  Serial.println("[Eco] Thuc day tu Eco Mode -> Khoi phuc CPU 240MHz & Wi-Fi...");
+  setCpuFrequencyMhz(240);
+  wifiEcoSleeping = false;
+  touchNetworkActivity();
+  initWiFiAndPortal();
+}
+
+void checkWifiEcoMode() {
+  if (!ecoModeEnabled || wifiEcoSleeping) return;
+  if (remoteEnabled || isOtaInProgress || isRemoteBusy) return;
+  if (bootMenuState != MENU_NONE || qrMode != QR_NONE) return;
+  uint32_t idleLimitMs = (uint32_t)ecoIdleMin * 60000UL;
+  if (millis() - lastActivityAt >= idleLimitMs) {
+    enterWifiEcoSleep();
+  }
+}
 
 void generateRandomAP(bool saveNvs) {
   const char charset[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -70,22 +125,22 @@ void initWiFiAndPortal() {
     if (e == ARDUINO_EVENT_WIFI_AP_STAIPASSIGNED)   Serial.println("[AP] Client got IP");
   });
 
-  // Ưu tiên 1: Nếu đã cài Wi-Fi nhà -> Chạy THUẦN WIFI_STA (không bật AP để không lag)
+  // Uu tien 1: Neu da cai Wi-Fi -> Chay THUAN WIFI_STA (khong bat AP de khong lag)
   if (!staSsid.isEmpty()) {
     if (connectHomeWiFi(9000)) {
       return;
     }
   }
 
-  // Dự phòng: Chưa cài Wi-Fi nhà hoặc không kết nối được -> Bật THUẦN WIFI_AP
+  // Du phong: Chua cai Wi-Fi hoac khong ket noi duoc -> Bat THUAN WIFI_AP
   startPureAPMode();
 }
 
 bool connectHomeWiFi(uint32_t timeoutMs) {
   if (staSsid.isEmpty()) return false;
 
-  Serial.printf("[WiFi] Dang ket noi Wi-Fi nha (Pure STA): %s ...\n", staSsid.c_str());
-  showNetworkSplash("Connecting WiFi", staSsid.c_str(), TFT_YELLOW);
+  Serial.printf("[WiFi] Dang ket noi Wi-Fi (Pure STA): %s ...\n", staSsid.c_str());
+  showNetworkSplash(tr("Dang ket noi", "Connecting"), tr("Wi-Fi...", "Wi-Fi..."), TFT_YELLOW);
 
   if (dnsPortalRunning) {
     dnsServer.stop();
@@ -106,7 +161,7 @@ bool connectHomeWiFi(uint32_t timeoutMs) {
 
   uint32_t startAt = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - startAt < timeoutMs)) {
-    delay(200);
+    smartDelayCheckSwitch(200);
     Serial.print(".");
   }
   Serial.println();
@@ -131,20 +186,21 @@ bool connectHomeWiFi(uint32_t timeoutMs) {
     configTime(NTP_GMT_OFFSET_SEC, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
 
     String subLine = String(MDNS_HOSTNAME) + ".local";
-    showNetworkSplash(staIP.toString().c_str(), subLine.c_str(), TFT_GREEN);
-    delay(3500);
+    showNetworkSplash(tr("Da ket noi Wi-Fi", "Wi-Fi Connected"), subLine.c_str(), TFT_GREEN);
+    smartDelayCheckSwitch(2200);
     return true;
   } else {
     Serial.println("[WiFi] Ket noi STA that bai! Chuyen sang Pure AP.");
     startPureAPMode();
-    showNetworkSplash(apSsid.c_str(), WiFi.softAPIP().toString().c_str(), TFT_CYAN);
-    delay(1500);
+    showNetworkSplash(tr("Che do Phat Wi-Fi", "AP Hotspot Mode"), apSsid.c_str(), TFT_CYAN);
+    smartDelayCheckSwitch(1500);
     return false;
   }
 }
 
 void checkWiFiWatchdog() {
-  // Nếu đang ở chế độ STA mà rớt mạng Wi-Fi nhà quá 45 giây -> tự động bật lại AP dự phòng
+  if (wifiEcoSleeping) return;
+  // Neu dang o che do STA ma rot mang Wi-Fi qua 45 giay -> tu dong bat lai AP du phong
   if (!apRunning && !staSsid.isEmpty()) {
     if (WiFi.status() == WL_CONNECTED) {
       staConnected = true;
@@ -154,7 +210,7 @@ void checkWiFiWatchdog() {
       if (staLostSince == 0) {
         staLostSince = millis();
       } else if (millis() - staLostSince >= 45000) {
-        Serial.println("[WiFi] Mat mang nha >45s -> Fallback ve Pure AP!");
+        Serial.println("[WiFi] Mat mang Wi-Fi >45s -> Fallback ve Pure AP!");
         staLostSince = 0;
         startPureAPMode();
       }
@@ -166,6 +222,9 @@ void checkBootButton() {
   static bool wasPressed = false;
   static bool longPressHandled = false;
   static bool progressShown = false;
+  static bool debouncedPressed = false;
+  static uint32_t lastRawChangeAt = 0;
+  static bool lastRawPressed = false;
   static uint32_t pressStartAt = 0;
   static uint32_t lastBarDrawAt = 0;
   static uint8_t lastBarPct = 255;
@@ -173,12 +232,21 @@ void checkBootButton() {
   static uint32_t firstClickReleaseAt = 0;
 
   uint32_t now = millis();
-  bool isPressed = (digitalRead(BUTTON_BOOT_PIN) == LOW);
+  bool rawPressed = (digitalRead(BUTTON_BOOT_PIN) == LOW);
+  if (rawPressed != lastRawPressed) {
+    lastRawPressed = rawPressed;
+    lastRawChangeAt = now;
+  }
+  if (now - lastRawChangeAt >= 20) {
+    debouncedPressed = rawPressed;
+  }
+  bool isPressed = debouncedPressed;
 
-  // Nếu đã hết thời gian chờ nhấn đúp mà người dùng chỉ nhấn nhả 1 lần ở màn hình chính -> hiện % pin 5 giây!
+  // Neu het cua so nhan dup ma chi nhan 1 lan:
+  // chi hien popup pin khi KHONG mo menu/QR va KHONG dang hien popup pin (khoa single-click 5s!)
   if (waitingSecondClick && !isPressed && (now - firstClickReleaseAt > BOOT_DBLCLICK_MS)) {
     waitingSecondClick = false;
-    if (bootMenuState == MENU_NONE && qrMode == QR_NONE) {
+    if (!shouldIgnoreBootSingleClickCore(isBatteryOverlayVisible(), bootMenuState != MENU_NONE || qrMode != QR_NONE)) {
       showBatteryPopup5s();
     }
   }
@@ -192,42 +260,58 @@ void checkBootButton() {
       lastBarDrawAt = 0;
       lastBarPct = 255;
 
-      // Phát hiện nhấn lần 2 ngay trong cửa sổ nhấn đúp từ màn hình chính -> Mở Menu chọn chế độ!
+      // Phat hien nhan lan 2 ngay trong cua so nhan dup -> Mo Menu ngay ca khi popup pin dang hien!
       if (waitingSecondClick && (now - firstClickReleaseAt <= BOOT_DBLCLICK_MS) &&
           bootMenuState == MENU_NONE && qrMode == QR_NONE) {
         waitingSecondClick = false;
-        longPressHandled = true; // Chặn xử lý lặp khi nhả lần nhấn thứ 2
-        batteryOverlayUntil = 0;
+        longPressHandled = true;
+        forceClearBatteryOverlay();
+        if (wifiEcoSleeping) {
+          showStatus(tr("Bat lai Wi-Fi...", "Waking Wi-Fi..."), TFT_CYAN);
+          wakeWifiFromEcoSleep();
+        } else {
+          touchNetworkActivity();
+        }
         bootMenuState = MENU_QR_APP;
-        bootMenuAt = now;
-        drawBootMenuScreen();
+        bootMenuAt = millis();
+        drawBootMenuScreen(-1);
         return;
       }
       waitingSecondClick = false;
     } else if (!longPressHandled) {
       uint32_t elapsed = now - pressStartAt;
-      // Chỉ cho phép nhấn giữ 3 giây khi ĐANG Ở TRONG MENU (bỏ nhấn giữ mở QR trực tiếp từ màn chính)
+      // Chi cho phep nhan giu trong Menu; 0..399ms = click, >=400ms moi bat dau chay thanh 0..100%
       if (bootMenuState != MENU_NONE) {
         bootMenuAt = now;
+        bool isDanger = (bootMenuState == MENU_RESET_KEYS || bootMenuState == MENU_FACTORY_RESET);
         if (elapsed >= BOOT_HOLD_MS) {
           longPressHandled = true;
-          bool isDanger = (bootMenuState == MENU_RESET_KEYS);
           drawBootHoldProgress(100, isDanger, !progressShown);
-          delay(120);
+          smartDelayCheckSwitch(120);
           progressShown = false;
           if (bootMenuState == MENU_RESET_KEYS) {
             pairedKeysRaw = "";
             prefs.remove("paired_keys");
-            showStatus("Da xoa Key!", TFT_YELLOW);
-            delay(1000);
+            resetAuthLockout();
+            showStatus(tr("Da xoa Key!", "Keys cleared!"), TFT_YELLOW);
+            smartDelayCheckSwitch(1000);
             closeQrAndRestore();
+          } else if (bootMenuState == MENU_FACTORY_RESET) {
+            stopAnimationPlayback();
+            prefs.clear();
+            showStatus(tr("Da reset! Reboot...", "Reset! Rebooting..."), TFT_RED);
+            smartDelayCheckSwitch(1200);
+            ESP.restart();
+          } else if (bootMenuState == MENU_QR_WIFI) {
+            drawWifiQrScreen(0);
           } else {
+            resetAuthLockout();
             drawAppPairQrScreen();
           }
-        } else if (elapsed >= 200 && (now - lastBarDrawAt >= 40)) {
-          uint8_t pct = (uint8_t)((elapsed * 100UL) / BOOT_HOLD_MS);
-          if (pct != lastBarPct) {
-            drawBootHoldProgress(pct, bootMenuState == MENU_RESET_KEYS, !progressShown);
+        } else if (isBootHoldConfirmedCore(elapsed, BOOT_HOLD_THRESHOLD_MS) && (now - lastBarDrawAt >= 33)) {
+          uint8_t pct = calcBootHoldProgressCore(elapsed, BOOT_HOLD_THRESHOLD_MS, BOOT_HOLD_MS);
+          if (!progressShown || pct != lastBarPct) {
+            drawBootHoldProgress(pct, isDanger, !progressShown);
             progressShown = true;
             lastBarPct = pct;
             lastBarDrawAt = now;
@@ -239,24 +323,40 @@ void checkBootButton() {
     if (wasPressed && !longPressHandled) {
       uint32_t heldMs = now - pressStartAt;
       if (bootMenuState != MENU_NONE) {
-        if (heldMs >= 600) {
+        bool isDanger = (bootMenuState == MENU_RESET_KEYS || bootMenuState == MENU_FACTORY_RESET);
+        if (isBootHoldConfirmedCore(heldMs, BOOT_HOLD_THRESHOLD_MS)) {
           if (progressShown) {
-            drawBootHoldProgress(0, bootMenuState == MENU_RESET_KEYS);
-            bootMenuAt = now;
+            drawBootHoldProgress(0, isDanger, true);
           }
-        } else if (bootMenuState == MENU_QR_APP) {
-          bootMenuState = MENU_RESET_KEYS;
           bootMenuAt = now;
-          drawBootMenuScreen();
         } else {
-          closeQrAndRestore();
+          int prevSel = (int)bootMenuState - 1;
+          if (bootMenuState == MENU_QR_APP) {
+            bootMenuState = MENU_QR_WIFI;
+            bootMenuAt = now;
+            drawBootMenuScreen(prevSel);
+          } else if (bootMenuState == MENU_QR_WIFI) {
+            bootMenuState = MENU_RESET_KEYS;
+            bootMenuAt = now;
+            drawBootMenuScreen(prevSel);
+          } else if (bootMenuState == MENU_RESET_KEYS) {
+            bootMenuState = MENU_FACTORY_RESET;
+            bootMenuAt = now;
+            drawBootMenuScreen(prevSel);
+          } else {
+            closeQrAndRestore();
+          }
+        }
+      } else if (qrMode == QR_WIFI) {
+        if (heldMs < 800) {
+          slideWifiQrToNextPage();
         }
       } else if (qrMode != QR_NONE) {
         if (heldMs < 800) {
           closeQrAndRestore();
         }
       } else {
-        // Đang ở màn hình ảnh chính: ghi nhận nhấn nhả ngắn, chờ xem có nhấn lần 2 (double-click) không
+        // Ghi nhan nhan ngan de nhan dup van mo duoc Menu ngay ca khi popup pin dang hien
         if (heldMs < 700) {
           waitingSecondClick = true;
           firstClickReleaseAt = now;

@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:photoframe_studio/l10n/app_strings.dart';
 import 'package:photoframe_studio/services/frame_api.dart';
 import 'package:photoframe_studio/services/telegram_relay.dart';
 import 'package:photoframe_studio/services/wifi_connector.dart';
@@ -243,6 +245,276 @@ void main() {
 
       await api.saveDisplayAndNightSettings(pwrSwitch: true);
       expect(postedPwrSwitch, '1');
+    });
+
+    test('parses Phase 4 Eco Mode & battery calibration, emits upload progress & handles 429 lockout', () async {
+      SharedPreferences.setMockInitialValues({'pf_frame_host': '192.168.1.50'});
+      String? postedEcoMode;
+      String? postedEcoMin;
+      String? postedBatCalMv;
+      bool return429 = false;
+
+      final client = MockClient((req) async {
+        if (return429) {
+          return http.Response('Tam khoa bao mat 120s!', 429);
+        }
+        if (req.url.path == '/api/gallery') {
+          return http.Response(
+            jsonEncode({
+              'total': 1500000,
+              'used': 60000,
+              'brightness': 80,
+              'slideshow': false,
+              'slideSec': 5,
+              'slideRandom': false,
+              'fwVersion': '2.4.0',
+              'batConnected': true,
+              'batMv': 3925,
+              'batPinMv': 1950,
+              'batRatio': 2.0128,
+              'batPct': 67,
+              'pwrSwitch': true,
+              'pwrPinLow': true,
+              'ecoMode': true,
+              'ecoMin': 10,
+              'staConnected': true,
+              'apSsid': 'Frame_1234',
+              'staSsid': 'MyHome',
+              'staIp': '192.168.1.50',
+              'items': [],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/settings') {
+          postedEcoMode = req.bodyFields['ecoMode'];
+          postedEcoMin = req.bodyFields['ecoMin'];
+          postedBatCalMv = req.bodyFields['batCalMv'];
+          return http.Response('{"status":"ok"}', 200);
+        }
+        if (req.url.path == '/upload') {
+          return http.Response('Uploaded OK', 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final api = FrameApiService(client: client);
+      await api.init();
+
+      final g = await api.fetchGallery();
+      expect(g.fwVersion, '2.4.0');
+      expect(g.batPinMv, 1950);
+      expect(g.batRatio, closeTo(2.0128, 0.0001));
+      expect(g.ecoMode, isTrue);
+      expect(g.ecoMin, 10);
+
+      await api.saveDisplayAndNightSettings(
+        ecoMode: true,
+        ecoMin: 15,
+        batCalMv: 3980,
+      );
+      expect(postedEcoMode, '1');
+      expect(postedEcoMin, '15');
+      expect(postedBatCalMv, '3980');
+
+      double? lastProg;
+      final upMsg = await api.uploadPhoto(
+        Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0xFF, 0xD9]),
+        filename: 'test.jpg',
+        onProgress: (p) => lastProg = p,
+      );
+      expect(upMsg, 'Uploaded OK');
+      expect(lastProg, 1.0);
+
+      return429 = true;
+      await expectLater(
+        api.fetchGallery(),
+        throwsA(isA<FrameApiException>()),
+      );
+    });
+
+    test('parses v2.5.0 lang & activeAlbumId, posts /api/settings lang & /api/qr wifi', () async {
+      SharedPreferences.setMockInitialValues({'pf_frame_host': '192.168.1.50'});
+      String? postedLang;
+      String? qrMode;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/gallery') {
+          return http.Response(
+            jsonEncode({
+              'total': 1500000,
+              'used': 60000,
+              'brightness': 80,
+              'slideshow': true,
+              'slideSec': 10,
+              'slideRandom': true,
+              'fwVersion': '2.5.0',
+              'lang': 'en',
+              'activeAlbumId': 'alb_trip',
+              'staConnected': true,
+              'apSsid': 'Frame_1234',
+              'staSsid': 'MyHome',
+              'staIp': '192.168.1.50',
+              'items': [],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/settings') {
+          postedLang = req.bodyFields['lang'];
+          return http.Response('{"status":"ok"}', 200);
+        }
+        if (req.url.path == '/api/qr') {
+          qrMode = req.url.queryParameters['mode'];
+          return http.Response('{"status":"ok"}', 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final api = FrameApiService(client: client);
+      await api.init();
+
+      final g = await api.fetchGallery();
+      expect(g.fwVersion, '2.5.0');
+      expect(g.lang, 'en');
+      expect(g.activeAlbumId, 'alb_trip');
+
+      await api.saveDisplayAndNightSettings(lang: 'vi');
+      expect(postedLang, 'vi');
+
+      await api.triggerFrameQr('wifi');
+      expect(qrMode, 'wifi');
+
+      expect(AppStrings.vi.filterVivid, 'Rực rỡ');
+      expect(AppStrings.en.filterVivid, 'Vivid');
+      expect(AppStrings.vi.homeWifiTitle, isNot(contains('NHÀ')));
+      expect(AppStrings.en.homeWifiTitle, isNot(contains('HOME')));
+      expect(
+        GalleryData.fromJson({'items': []}).fwVersion,
+        '2.5.1',
+      );
+    });
+
+    test('fetches/saves albums JSON, sends slideshow album param, persists locally & prunes on delete', () async {
+      SharedPreferences.setMockInitialValues({'pf_frame_host': '192.168.1.50'});
+      String? savedContentType;
+      String? savedRawBody;
+      Map<String, String>? slideQuery;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/albums') {
+          return http.Response(
+            jsonEncode({
+              'activeAlbumId': 'alb_1',
+              'albums': [
+                {
+                  'id': 'alb_1',
+                  'name': 'Family',
+                  'photos': ['/photo_001.jpg', '/photo_002.jpg'],
+                  'slideSec': 10,
+                  'random': true,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/albums/save') {
+          savedContentType = req.headers['content-type'];
+          savedRawBody = req.body;
+          final parsed = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode(parsed), 200);
+        }
+        if (req.url.path == '/api/slideshow') {
+          slideQuery = req.url.queryParameters;
+          return http.Response('{"status":"ok"}', 200);
+        }
+        if (req.url.path == '/api/delete') {
+          return http.Response('{"status":"ok"}', 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final api = FrameApiService(client: client);
+      await api.init();
+
+      final fetched = await api.fetchAlbums();
+      expect(fetched.activeAlbumId, 'alb_1');
+      expect(fetched.albums.single.photos, ['/photo_001.jpg', '/photo_002.jpg']);
+      expect(fetched.albums.single.slideSec, 10);
+      expect(fetched.albums.single.random, isTrue);
+
+      final local = await api.loadLocalAlbums();
+      expect(local.albums.single.name, 'Family');
+
+      final updated = fetched.prunePhoto('/photo_001.jpg');
+      expect(updated.albums.single.photos, ['/photo_002.jpg']);
+
+      final canonical = await api.saveAlbums(updated);
+      expect(savedContentType, contains('application/json'));
+      expect(savedRawBody, isNotNull);
+      expect(canonical.albums.single.photos, ['/photo_002.jpg']);
+
+      await api.setSlideshow(state: true, sec: 30, random: false, album: 'alb_1');
+      expect(slideQuery, {
+        'state': '1',
+        'sec': '30',
+        'random': '0',
+        'album': 'alb_1',
+      });
+
+      // Reset back to all photos
+      await api.setSlideshow(album: '');
+      expect(slideQuery?['album'], '');
+    });
+
+    test('uses disk cache, deduplicates in-flight thumb fetches, prunes on delete & caps at 120 files', () async {
+      SharedPreferences.setMockInitialValues({'pf_frame_host': '192.168.1.50'});
+      final tempDir = Directory.systemTemp.createTempSync('pf_thumbs_test_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      int httpCalls = 0;
+      final client = MockClient((req) async {
+        httpCalls++;
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        final name = req.url.queryParameters['name'] ?? '';
+        return http.Response.bytes(utf8.encode('IMG:$name'), 200);
+      });
+
+      final api1 = FrameApiService(client: client, thumbCacheDir: tempDir);
+      await api1.init();
+
+      // In-flight dedup: 2 concurrent requests trigger only 1 HTTP call
+      final results = await Future.wait([
+        api1.fetchPhotoThumb('/photo_001.jpg', 1234),
+        api1.fetchPhotoThumb('/photo_001.jpg', 1234),
+      ]);
+      expect(httpCalls, 1);
+      expect(results[0], results[1]);
+
+      // Disk cache hit across a brand-new FrameApiService instance (empty RAM cache)
+      final api2 = FrameApiService(client: client, thumbCacheDir: tempDir);
+      await api2.init();
+      final fromDisk = await api2.fetchPhotoThumb('/photo_001.jpg', 1234);
+      expect(httpCalls, 1);
+      expect(utf8.decode(fromDisk), 'IMG:/photo_001.jpg');
+
+      // Delete photo prunes disk cache entry
+      await api2.deletePhoto('/photo_001.jpg');
+      expect(tempDir.listSync().whereType<File>(), isEmpty);
+
+      // Cap total cached files at 120
+      for (int i = 0; i < 125; i++) {
+        await api2.fetchPhotoThumb('/photo_$i.jpg', 100 + i);
+      }
+      final cachedFiles = tempDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.bin'))
+          .toList();
+      expect(cachedFiles.length, 120);
     });
   });
 

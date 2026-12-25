@@ -68,6 +68,65 @@ StickyNoteStyle stickyNoteStyleFor(StickyNoteTheme theme) {
   }
 }
 
+class StickyNoteLayout {
+  final TextPainter textPainter;
+  final double fontSize;
+  final double textX;
+  final double textY;
+
+  const StickyNoteLayout({
+    required this.textPainter,
+    required this.fontSize,
+    required this.textX,
+    required this.textY,
+  });
+}
+
+StickyNoteLayout resolveStickyNoteLayout(String message, StickyNoteStyle st) {
+  const double dSize = 240.0;
+  final cleanMsg = message.trim();
+  double fontSize;
+  if (cleanMsg.length <= 24) {
+    fontSize = 24;
+  } else if (cleanMsg.length <= 55) {
+    fontSize = 19;
+  } else if (cleanMsg.length <= 95) {
+    fontSize = 16;
+  } else {
+    fontSize = 14;
+  }
+
+  const maxTextW = 192.0;
+  const maxTextH = 158.0;
+  late TextPainter tp;
+  while (fontSize >= 11.5) {
+    tp = TextPainter(
+      text: TextSpan(
+        text: cleanMsg,
+        style: TextStyle(
+          color: st.text,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w700,
+          height: 1.28,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: 8,
+      ellipsis: '...',
+    )..layout(maxWidth: maxTextW);
+    if (tp.height <= maxTextH) break;
+    fontSize -= 1.5;
+  }
+
+  return StickyNoteLayout(
+    textPainter: tp,
+    fontSize: fontSize,
+    textX: (dSize - tp.width) / 2.0,
+    textY: max(32.0, 26.0 + (maxTextH - tp.height) / 2.0),
+  );
+}
+
 /// Kết xuất lời nhắn tiếng Việt có dấu + emoji thành ảnh thẻ 240×240 JPEG sắc nét
 /// để gửi qua LAN hoặc Telegram mà không cần nạp thêm bộ font vào Flash ESP32.
 Future<Uint8List> renderStickyNoteJpeg240({
@@ -117,44 +176,8 @@ Future<Uint8List> renderStickyNoteJpeg240({
   canvas.drawRRect(tapeRect, Paint()..color = st.tape);
 
   // Tự động co cỡ chữ hợp lý theo độ dài tin nhắn để tối đa hóa độ rõ trên 240×240
-  final cleanMsg = message.trim();
-  double fontSize;
-  if (cleanMsg.length <= 24) {
-    fontSize = 24;
-  } else if (cleanMsg.length <= 55) {
-    fontSize = 19;
-  } else if (cleanMsg.length <= 95) {
-    fontSize = 16;
-  } else {
-    fontSize = 14;
-  }
-
-  const maxTextW = 192.0;
-  const maxTextH = 158.0;
-  late TextPainter tp;
-  while (fontSize >= 11.5) {
-    tp = TextPainter(
-      text: TextSpan(
-        text: cleanMsg,
-        style: TextStyle(
-          color: st.text,
-          fontSize: fontSize,
-          fontWeight: FontWeight.w700,
-          height: 1.28,
-        ),
-      ),
-      textAlign: TextAlign.center,
-      textDirection: TextDirection.ltr,
-      maxLines: 8,
-      ellipsis: '...',
-    )..layout(maxWidth: maxTextW);
-    if (tp.height <= maxTextH) break;
-    fontSize -= 1.5;
-  }
-
-  final textX = (dSize - tp.width) / 2.0;
-  final textY = max(32.0, 26.0 + (maxTextH - tp.height) / 2.0);
-  tp.paint(canvas, Offset(textX, textY));
+  final layout = resolveStickyNoteLayout(message, st);
+  layout.textPainter.paint(canvas, Offset(layout.textX, layout.textY));
 
   if (footer.trim().isNotEmpty) {
     final ftp = TextPainter(

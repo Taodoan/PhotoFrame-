@@ -9,7 +9,11 @@ import '../services/frame_api.dart';
 import '../services/telegram_relay.dart';
 import '../services/wifi_connector.dart';
 import '../utils/sticky_note_renderer.dart';
+import '../widgets/albums_section.dart';
 import '../widgets/device_settings_card.dart';
+import '../widgets/glossy_surface.dart';
+import '../widgets/photo_thumb.dart';
+import '../widgets/sticky_note_preview.dart';
 import '../widgets/story_editor_card.dart';
 import 'qr_scanner_screen.dart';
 
@@ -43,6 +47,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _unauthorized = false;
   bool _busy = false;
   bool _uploading = false;
+  double _uploadProgress = 0.0;
   bool _sendingRemote = false;
   String? _errorMsg;
   GalleryData? _gallery;
@@ -75,9 +80,16 @@ class _HomeScreenState extends State<HomeScreen> {
   int _nightEndMin = 390; // 06:30
   int _nightBright = 0;
   bool _pwrSwitch = false;
+  bool _ecoMode = false;
+  int _ecoMin = 5;
   bool _savingDisplaySettings = false;
   bool _otaUploading = false;
   double _otaProgress = 0.0;
+
+  // v2.5.0 Language sync & Shared-library Albums
+  String? _lastSyncedLang;
+  AlbumsState _albumsState = AlbumsState.empty;
+  int _albumsEpoch = 0;
 
   @override
   void initState() {
@@ -127,6 +139,10 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
     await _api.init();
+    final localAlbums = await _api.loadLocalAlbums();
+    if (mounted) {
+      setState(() => _albumsState = localAlbums);
+    }
     await _refreshGallery();
   }
 
@@ -144,6 +160,14 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefKeyLang, next.code);
+    if (_connected && !_unauthorized && _gallery != null) {
+      _lastSyncedLang = next.code;
+      unawaited(
+        _api.saveDisplayAndNightSettings(lang: next.code).catchError((_) {}),
+      );
+    } else {
+      _lastSyncedLang = null;
+    }
   }
 
   void _showToast(String msg, {bool error = false}) {
@@ -238,12 +262,105 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
+  Future<void> _refreshAlbumsQuietly() async {
+    final startEpoch = _albumsEpoch;
+    try {
+      final fetched = await _api.fetchAlbums();
+      if (!mounted || startEpoch != _albumsEpoch) return;
+      setState(() => _albumsState = fetched);
+    } catch (_) {}
+  }
+
+  Future<void> _applyAlbumsChange(
+    AlbumsState next, {
+    bool syncRemote = true,
+  }) async {
+    final myEpoch = ++_albumsEpoch;
+    if (mounted) {
+      setState(() => _albumsState = next);
+    }
+    await _api.saveLocalAlbums(next);
+    if (!syncRemote || !_connected || _unauthorized || _gallery == null) return;
+    try {
+      final canonical = await _api.saveAlbums(next);
+      if (mounted && myEpoch == _albumsEpoch) {
+        setState(() => _albumsState = canonical);
+      }
+    } catch (_) {
+      // Keep local albums saved so offline/older firmware never loses edits.
+    }
+  }
+
+  Future<void> _togglePlayAlbum(FrameAlbum album, bool play) async {
+    final validCount = _gallery == null
+        ? 0
+        : album.photos
+              .where((p) => _gallery!.items.any((it) => it.name == p))
+              .length;
+    if (play && validCount < 2) {
+      _showToast(_s.albumNeedTwoPhotos, error: true);
+      return;
+    }
+    final nextAlbums = AlbumsState(
+      activeAlbumId: play ? album.id : '',
+      albums: _albumsState.albums,
+    );
+    await _applyAlbumsChange(nextAlbums, syncRemote: true);
+    var ok = false;
+    await _guard(
+      () async {
+        await _api.setSlideshow(
+          state: play,
+          sec: album.slideSec,
+          random: album.random,
+          album: play ? album.id : '',
+        );
+        ok = true;
+      },
+      errorPrefix: _s.slideshowErrorPrefix,
+      trackBusy: true,
+    );
+    if (ok) {
+      await _refreshGallery(includeRemoteStatus: false);
+    }
+  }
+
+  Future<void> _playAllPhotos() async {
+    final g = _gallery;
+    if (g == null || g.items.length < 2) {
+      _showToast(_s.needTwoPhotos, error: true);
+      return;
+    }
+    await _applyAlbumsChange(
+      AlbumsState(activeAlbumId: '', albums: _albumsState.albums),
+      syncRemote: true,
+    );
+    var ok = false;
+    await _guard(
+      () async {
+        await _api.setSlideshow(
+          state: true,
+          sec: g.slideSec,
+          random: g.slideRandom,
+          album: '',
+        );
+        ok = true;
+      },
+      errorPrefix: _s.slideshowErrorPrefix,
+      trackBusy: true,
+    );
+    if (ok) {
+      await _refreshGallery(includeRemoteStatus: false);
+    }
+  }
+
   Future<void> _refreshGallery({
     bool showToastOnError = false,
     bool includeRemoteStatus = true,
   }) async {
     if (_refreshingGallery) return;
     _refreshingGallery = true;
+    final wasConnected = _connected;
     if (mounted) {
       setState(() {
         _loading = _gallery == null;
@@ -256,6 +373,9 @@ class _HomeScreenState extends State<HomeScreen> {
           .fetchGallery()
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
+      if (!wasConnected) {
+        _lastSyncedLang = null;
+      }
       setState(() {
         _gallery = data;
         _connected = true;
@@ -268,13 +388,28 @@ class _HomeScreenState extends State<HomeScreen> {
         _nightEndMin = data.nightEndMin;
         _nightBright = data.nightBright;
         _pwrSwitch = data.pwrSwitch;
+        _ecoMode = data.ecoMode;
+        _ecoMin = data.ecoMin;
+        if (_albumsState.activeAlbumId != data.activeAlbumId) {
+          _albumsState = AlbumsState(
+            activeAlbumId: data.activeAlbumId,
+            albums: _albumsState.albums,
+          );
+        }
         if (_wifiSsidCtrl.text.isEmpty && data.staSsid.isNotEmpty) {
           _wifiSsidCtrl.text = data.staSsid;
         }
         _loading = false;
       });
+      if (data.lang != _s.code && _lastSyncedLang != _s.code) {
+        _lastSyncedLang = _s.code;
+        unawaited(
+          _api.saveDisplayAndNightSettings(lang: _s.code).catchError((_) {}),
+        );
+      }
       if (includeRemoteStatus) {
         unawaited(_refreshRemoteStatusQuietly());
+        unawaited(_refreshAlbumsQuietly());
       }
     } on FrameUnauthorizedException catch (e) {
       _applyUnauthorizedState(e.message);
@@ -522,10 +657,21 @@ class _HomeScreenState extends State<HomeScreen> {
     required String filename,
   }) async {
     if (_uploading) return;
-    setState(() => _uploading = true);
+    setState(() {
+      _uploading = true;
+      _uploadProgress = 0.0;
+    });
     try {
       final msg = await _guard(
-        () => _api.uploadPhoto(mediaBytes, filename: filename),
+        () => _api.uploadPhoto(
+          mediaBytes,
+          filename: filename,
+          onProgress: (p) {
+            if (mounted && ((p - _uploadProgress).abs() >= 0.02 || p >= 0.99)) {
+              setState(() => _uploadProgress = p);
+            }
+          },
+        ),
         timeout: const Duration(seconds: 22),
         errorPrefix: _s.uploadFailedPrefix,
       );
@@ -534,7 +680,12 @@ class _HomeScreenState extends State<HomeScreen> {
         await _refreshGallery(includeRemoteStatus: false);
       }
     } finally {
-      if (mounted) setState(() => _uploading = false);
+      if (mounted) {
+        setState(() {
+          _uploading = false;
+          _uploadProgress = 0.0;
+        });
+      }
     }
   }
 
@@ -711,6 +862,8 @@ class _HomeScreenState extends State<HomeScreen> {
     bool? clockOverlay,
     bool? nightMode,
     bool? pwrSwitch,
+    bool? ecoMode,
+    int? ecoMin,
     bool showToastOnSuccess = true,
   }) async {
     setState(() => _savingDisplaySettings = true);
@@ -724,12 +877,35 @@ class _HomeScreenState extends State<HomeScreen> {
         nightEndMin: _nightEndMin,
         nightBright: _nightBright,
         pwrSwitch: pwrSwitch ?? _pwrSwitch,
+        ecoMode: ecoMode ?? _ecoMode,
+        ecoMin: ecoMin ?? _ecoMin,
       );
       ok = true;
     }, errorPrefix: _s.saveDisplaySettingsErrorPrefix);
     if (mounted) setState(() => _savingDisplaySettings = false);
     if (ok) {
       if (showToastOnSuccess) _showToast(_s.savedDisplaySettingsToast);
+      await _refreshGallery(includeRemoteStatus: false);
+    }
+  }
+
+  Future<void> _handleCalibrateBattery() async {
+    final curMv = _gallery?.batMv ?? 0;
+    final curV = curMv > 0 ? (curMv / 1000.0).toStringAsFixed(2) : '0.00';
+    final calMv = await showDialog<int>(
+      context: context,
+      builder: (_) => _BatteryCalibDialog(currentV: curV, s: _s),
+    );
+    if (calMv == null || !mounted) return;
+    setState(() => _savingDisplaySettings = true);
+    var ok = false;
+    await _guard(() async {
+      await _api.saveDisplayAndNightSettings(batCalMv: calMv);
+      ok = true;
+    }, errorPrefix: _s.batCalibErrorPrefix);
+    if (mounted) setState(() => _savingDisplaySettings = false);
+    if (ok) {
+      _showToast(_s.batCalibSuccessToast);
       await _refreshGallery(includeRemoteStatus: false);
     }
   }
@@ -843,6 +1019,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!saved.contains('192.168.4.1')) {
         await _wifi.unbindAp();
       }
+      _lastSyncedLang = null;
       await _api.setHost(saved);
       await _refreshGallery(showToastOnError: true);
     }
@@ -876,7 +1053,13 @@ class _HomeScreenState extends State<HomeScreen> {
       await _api.deletePhoto(item.name);
       ok = true;
     }, errorPrefix: _s.deletePhotoErrorPrefix, trackBusy: true);
-    if (ok) await _refreshGallery(includeRemoteStatus: false);
+    if (ok) {
+      final pruned = _albumsState.prunePhoto(item.name);
+      if (!identical(pruned, _albumsState)) {
+        await _applyAlbumsChange(pruned, syncRemote: true);
+      }
+      await _refreshGallery(includeRemoteStatus: false);
+    }
   }
 
   Future<void> _inspectPhotoDialog(PhotoItem item) async {
@@ -932,13 +1115,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildCard({required Widget child}) {
-    return Container(
+    return GlossyCard(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF131721),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
+      radius: 18,
       child: child,
     );
   }
@@ -1035,6 +1214,7 @@ class _HomeScreenState extends State<HomeScreen> {
             canUpload: ready,
             canSendRemote: _telegram.isConfigured,
             uploading: _uploading,
+            uploadProgress: _uploadProgress,
             sendingRemote: _sendingRemote,
             onUpload: _uploadMediaToFrame,
             onSendRemote: _sendMediaOverInternet,
@@ -1058,6 +1238,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final pct = g != null && g.total > 0
         ? (g.used / g.total).clamp(0.0, 1.0)
         : 0.0;
+    final activeAlbum = g != null && g.activeAlbumId.isNotEmpty
+        ? _albumsState.findById(g.activeAlbumId)
+        : null;
 
     return RefreshIndicator(
       onRefresh: () => _refreshGallery(showToastOnError: true),
@@ -1075,29 +1258,69 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Center(child: CircularProgressIndicator()),
             )
           else if (g != null) ...[
+            if (g.batConnected && g.batPct <= 15) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.redAccent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.redAccent.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Text(
+                  _s.lowBatteryBanner(
+                    g.batPct,
+                    (g.batMv / 1000.0).toStringAsFixed(2),
+                  ),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.redAccent,
+                  ),
+                ),
+              ),
+            ],
+            // Refined Brightness & Slideshow Control Header
             Opacity(
               opacity: ready ? 1.0 : 0.55,
               child: AbsorbPointer(
                 absorbing: !ready || _busy,
-                child: _buildCard(
+                child: GlossyCard(
+                  padding: const EdgeInsets.all(14),
+                  radius: 18,
+                  topColor: const Color(0xFF1A2233),
+                  bottomColor: const Color(0xFF101520),
+                  borderColor: Colors.white.withValues(alpha: 0.12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          const Icon(
-                            Icons.wb_sunny_outlined,
-                            size: 18,
-                            color: Colors.amber,
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: const Icon(
+                              Icons.wb_sunny_rounded,
+                              size: 16,
+                              color: Colors.amber,
+                            ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               '${_s.brightnessLabel}: ${_brightness.round()}%',
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
@@ -1108,7 +1331,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             return Padding(
                               padding: const EdgeInsets.only(left: 4),
                               child: InkWell(
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(999),
                                 onTap: () async {
                                   setState(
                                     () => _brightness = preset.toDouble(),
@@ -1121,16 +1344,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                 },
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
+                                    horizontal: 9,
                                     vertical: 4,
                                   ),
                                   decoration: BoxDecoration(
                                     color: isCur
                                         ? const Color(
                                             0xFF00C2FF,
-                                          ).withValues(alpha: 0.18)
-                                        : Colors.white.withValues(alpha: 0.04),
-                                    borderRadius: BorderRadius.circular(8),
+                                          ).withValues(alpha: 0.2)
+                                        : Colors.white.withValues(alpha: 0.05),
+                                    borderRadius: BorderRadius.circular(999),
                                     border: Border.all(
                                       color: isCur
                                           ? const Color(0xFF00C2FF)
@@ -1141,9 +1364,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                     '$preset%',
                                     style: TextStyle(
                                       fontSize: 11,
-                                      fontWeight: FontWeight.w600,
+                                      fontWeight: FontWeight.w700,
                                       color: isCur
-                                          ? const Color(0xFF00C2FF)
+                                          ? const Color(0xFF7CE7FF)
                                           : Colors.white70,
                                     ),
                                   ),
@@ -1153,33 +1376,41 @@ class _HomeScreenState extends State<HomeScreen> {
                           }),
                         ],
                       ),
-                      Slider(
-                        value: _brightness.clamp(10, 100),
-                        min: 10,
-                        max: 100,
-                        onChanged: (v) {
-                          setState(() => _brightness = v);
-                          if (_brightThrottle?.isActive ?? false) return;
-                          _brightThrottle = Timer(
-                            const Duration(milliseconds: 100),
-                            () {},
-                          );
-                          _api
-                              .setBrightness(v.round(), save: false)
-                              .catchError((Object err) {
-                                if (err is FrameUnauthorizedException) {
-                                  _applyUnauthorizedState(err.message);
-                                }
-                              });
-                        },
-                        onChangeEnd: (v) async {
-                          await _guard(
-                            () => _api.setBrightness(v.round(), save: true),
-                            errorPrefix: _s.saveBrightnessErrorPrefix,
-                          );
-                        },
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 4,
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 7,
+                          ),
+                        ),
+                        child: Slider(
+                          value: _brightness.clamp(10, 100),
+                          min: 10,
+                          max: 100,
+                          onChanged: (v) {
+                            setState(() => _brightness = v);
+                            if (_brightThrottle?.isActive ?? false) return;
+                            _brightThrottle = Timer(
+                              const Duration(milliseconds: 100),
+                              () {},
+                            );
+                            _api
+                                .setBrightness(v.round(), save: false)
+                                .catchError((Object err) {
+                                  if (err is FrameUnauthorizedException) {
+                                    _applyUnauthorizedState(err.message);
+                                  }
+                                });
+                          },
+                          onChangeEnd: (v) async {
+                            await _guard(
+                              () => _api.setBrightness(v.round(), save: true),
+                              errorPrefix: _s.saveBrightnessErrorPrefix,
+                            );
+                          },
+                        ),
                       ),
-                      const Divider(color: Colors.white10),
+                      const Divider(color: Colors.white10, height: 14),
                       Row(
                         children: [
                           Expanded(
@@ -1207,51 +1438,71 @@ class _HomeScreenState extends State<HomeScreen> {
                                       }
                                     },
                               icon: Icon(
-                                g.slideshow ? Icons.stop : Icons.play_arrow,
+                                g.slideshow ? Icons.stop_rounded : Icons.play_arrow_rounded,
                               ),
                               label: Text(
                                 g.slideshow
-                                    ? _s.slideshowStop
+                                    ? (activeAlbum != null
+                                          ? '${_s.slideshowStop}: ${activeAlbum.name}'
+                                          : _s.slideshowStop)
                                     : _s.slideshowStart,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
-                          DropdownButton<int>(
-                            value: [3, 5, 10, 30, 60, 300].contains(g.slideSec)
-                                ? g.slideSec
-                                : 5,
-                            dropdownColor: const Color(0xFF131721),
-                            items: const [
-                              DropdownMenuItem(value: 3, child: Text('3s')),
-                              DropdownMenuItem(value: 5, child: Text('5s')),
-                              DropdownMenuItem(value: 10, child: Text('10s')),
-                              DropdownMenuItem(value: 30, child: Text('30s')),
-                              DropdownMenuItem(value: 60, child: Text('1m')),
-                              DropdownMenuItem(value: 300, child: Text('5m')),
-                            ],
-                            onChanged: (v) async {
-                              if (v == null) return;
-                              var ok = false;
-                              await _guard(
-                                () async {
-                                  await _api.setSlideshow(sec: v);
-                                  ok = true;
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.white12),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<int>(
+                                value:
+                                    [3, 5, 10, 30, 60, 300].contains(g.slideSec)
+                                        ? g.slideSec
+                                        : 5,
+                                dropdownColor: const Color(0xFF131721),
+                                isDense: true,
+                                items: const [
+                                  DropdownMenuItem(value: 3, child: Text('3s')),
+                                  DropdownMenuItem(value: 5, child: Text('5s')),
+                                  DropdownMenuItem(value: 10, child: Text('10s')),
+                                  DropdownMenuItem(value: 30, child: Text('30s')),
+                                  DropdownMenuItem(value: 60, child: Text('1m')),
+                                  DropdownMenuItem(value: 300, child: Text('5m')),
+                                ],
+                                onChanged: (v) async {
+                                  if (v == null) return;
+                                  var ok = false;
+                                  await _guard(
+                                    () async {
+                                      await _api.setSlideshow(sec: v);
+                                      ok = true;
+                                    },
+                                    errorPrefix: _s.slideIntervalErrorPrefix,
+                                    trackBusy: true,
+                                  );
+                                  if (ok) {
+                                    await _refreshGallery(
+                                      includeRemoteStatus: false,
+                                    );
+                                  }
                                 },
-                                errorPrefix: _s.slideIntervalErrorPrefix,
-                                trackBusy: true,
-                              );
-                              if (ok) {
-                                await _refreshGallery(
-                                  includeRemoteStatus: false,
-                                );
-                              }
-                            },
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 6),
                           IconButton.filledTonal(
                             isSelected: g.slideRandom,
-                            icon: const Icon(Icons.shuffle),
+                            style: IconButton.styleFrom(
+                              side: g.slideRandom
+                                  ? const BorderSide(color: Color(0xFF00C2FF))
+                                  : null,
+                            ),
+                            icon: const Icon(Icons.shuffle_rounded, size: 19),
                             tooltip: _s.shuffleTip,
                             onPressed: () async {
                               var ok = false;
@@ -1293,11 +1544,32 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(height: 12),
 
+            // Collections / Albums Box ("Hộp Bộ sưu tập", Shared Photo Store — 0 KB duplicated)
+            AlbumsSection(
+              s: _s,
+              api: _api,
+              albumsState: _albumsState,
+              availablePhotos: g.items,
+              slideshowActive: g.slideshow,
+              frameActiveAlbumId: g.activeAlbumId,
+              ready: ready,
+              busy: _busy,
+              onAlbumsChanged: (next) => _applyAlbumsChange(next),
+              onTogglePlayAlbum: _togglePlayAlbum,
+              onPlayAllPhotos: _playAllPhotos,
+              onToast: _showToast,
+            ),
+
+            const SizedBox(height: 12),
+
+            // Shared Photo Store Grid Card
             Opacity(
               opacity: ready ? 1.0 : 0.55,
               child: AbsorbPointer(
                 absorbing: !ready || _busy,
-                child: _buildCard(
+                child: GlossyCard(
+                  padding: const EdgeInsets.all(14),
+                  radius: 18,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1309,45 +1581,82 @@ class _HomeScreenState extends State<HomeScreen> {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white60,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.3,
+                                color: Colors.white70,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '$usedKB / $totalKB KB (~+$estSlots)',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.white54,
+                          const SizedBox(width: 6),
+                          // Sleek storage card pill
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(
+                                0xFF00C2FF,
+                              ).withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: const Color(
+                                  0xFF00C2FF,
+                                ).withValues(alpha: 0.28),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.memory_rounded,
+                                  size: 13,
+                                  color: Color(0xFF7CE7FF),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$usedKB/$totalKB KB • +$estSlots',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF7CE7FF),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(
-                        value: pct,
-                        minHeight: 5,
-                        borderRadius: BorderRadius.circular(3),
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: pct,
+                          minHeight: 6,
+                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Color(0xFF00C2FF),
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 12),
                       if (g.items.isEmpty)
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(
-                            vertical: 24,
+                            vertical: 26,
                             horizontal: 16,
                           ),
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.03),
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: Colors.white10),
                           ),
                           child: Column(
                             children: [
                               const Icon(
                                 Icons.add_photo_alternate_outlined,
-                                size: 36,
+                                size: 38,
                                 color: Colors.white38,
                               ),
                               const SizedBox(height: 8),
@@ -1383,8 +1692,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           gridDelegate:
                               const SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: 3,
-                                crossAxisSpacing: 8,
-                                mainAxisSpacing: 8,
+                                crossAxisSpacing: 10,
+                                mainAxisSpacing: 10,
                               ),
                           itemCount: g.items.length,
                           itemBuilder: (ctx, idx) {
@@ -1393,7 +1702,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               '/photo_',
                               '',
                             );
-                            return GestureDetector(
+                            final cardWidget = GestureDetector(
                               onTap: () async {
                                 var ok = false;
                                 await _guard(
@@ -1410,22 +1719,37 @@ class _HomeScreenState extends State<HomeScreen> {
                                   );
                                 }
                               },
-                              onLongPress: () => _inspectPhotoDialog(item),
-                              child: Container(
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(14),
                                   border: Border.all(
                                     color: item.active
                                         ? const Color(0xFF00C2FF)
-                                        : Colors.white12,
-                                    width: item.active ? 2.5 : 1,
+                                        : Colors.white.withValues(alpha: 0.12),
+                                    width: item.active ? 2.4 : 1.0,
                                   ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.45),
+                                      blurRadius: 10,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                    if (item.active)
+                                      BoxShadow(
+                                        color: const Color(
+                                          0xFF00C2FF,
+                                        ).withValues(alpha: 0.44),
+                                        blurRadius: 14,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                  ],
                                 ),
                                 clipBehavior: Clip.antiAlias,
                                 child: Stack(
                                   fit: StackFit.expand,
                                   children: [
-                                    _SerialPhotoThumb(
+                                    PhotoThumb(
                                       key: ValueKey(
                                         '${item.name}:${item.size}',
                                       ),
@@ -1433,39 +1757,62 @@ class _HomeScreenState extends State<HomeScreen> {
                                       name: item.name,
                                       size: item.size,
                                     ),
-                                    if (item.anim)
-                                      Positioned(
-                                        bottom: 20,
-                                        right: 4,
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 5,
-                                            vertical: 2,
+                                    // Crisp type badge (GIF / JPG)
+                                    Positioned(
+                                      bottom: 22,
+                                      right: 4,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 1.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: item.anim
+                                              ? const Color(0xFF00C2FF)
+                                              : Colors.black.withValues(
+                                                  alpha: 0.62,
+                                                ),
+                                          borderRadius: BorderRadius.circular(
+                                            5,
                                           ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF00C2FF),
-                                            borderRadius: BorderRadius.circular(
-                                              5,
-                                            ),
-                                          ),
-                                          child: const Text(
-                                            'GIF',
-                                            style: TextStyle(
-                                              fontSize: 9,
-                                              fontWeight: FontWeight.w800,
-                                              color: Colors.black,
-                                            ),
+                                          border: item.anim
+                                              ? null
+                                              : Border.all(
+                                                  color: Colors.white24,
+                                                  width: 0.7,
+                                                ),
+                                        ),
+                                        child: Text(
+                                          item.anim ? 'GIF' : 'JPG',
+                                          style: TextStyle(
+                                            fontSize: 8.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: item.anim
+                                                ? Colors.black
+                                                : Colors.white70,
                                           ),
                                         ),
                                       ),
+                                    ),
                                     Positioned(
                                       left: 0,
                                       right: 0,
                                       bottom: 0,
                                       child: Container(
-                                        color: Colors.black54,
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [
+                                              Colors.transparent,
+                                              Colors.black.withValues(
+                                                alpha: 0.78,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                         padding: const EdgeInsets.symmetric(
-                                          vertical: 2,
+                                          vertical: 3,
                                           horizontal: 4,
                                         ),
                                         child: Text(
@@ -1473,8 +1820,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                           textAlign: TextAlign.center,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            fontSize: 10,
-                                            color: Colors.white70,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white,
                                           ),
                                         ),
                                       ),
@@ -1486,14 +1834,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                         onTap: () => _inspectPhotoDialog(item),
                                         child: Container(
                                           padding: const EdgeInsets.all(4),
-                                          decoration: const BoxDecoration(
-                                            color: Colors.black54,
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.56,
+                                            ),
                                             shape: BoxShape.circle,
                                           ),
                                           child: const Icon(
-                                            Icons.zoom_in,
+                                            Icons.zoom_in_rounded,
                                             size: 13,
-                                            color: Colors.white70,
+                                            color: Colors.white,
                                           ),
                                         ),
                                       ),
@@ -1506,13 +1856,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                             _confirmAndDeletePhoto(item),
                                         child: Container(
                                           padding: const EdgeInsets.all(4),
-                                          decoration: const BoxDecoration(
-                                            color: Colors.black54,
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.56,
+                                            ),
                                             shape: BoxShape.circle,
                                           ),
                                           child: const Icon(
-                                            Icons.close,
-                                            size: 14,
+                                            Icons.close_rounded,
+                                            size: 13,
                                             color: Colors.redAccent,
                                           ),
                                         ),
@@ -1521,6 +1873,46 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ],
                                 ),
                               ),
+                            );
+
+                            return LongPressDraggable<String>(
+                              key: ValueKey('drag_${item.name}'),
+                              data: item.name,
+                              hapticFeedbackOnStart: true,
+                              feedback: Material(
+                                color: Colors.transparent,
+                                child: Container(
+                                  width: 90,
+                                  height: 90,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: const Color(0xFF7CE7FF),
+                                      width: 2.5,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(
+                                          0xFF00C2FF,
+                                        ).withValues(alpha: 0.55),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 6),
+                                      ),
+                                    ],
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: PhotoThumb(
+                                    api: _api,
+                                    name: item.name,
+                                    size: item.size,
+                                  ),
+                                ),
+                              ),
+                              childWhenDragging: Opacity(
+                                opacity: 0.35,
+                                child: cardWidget,
+                              ),
+                              child: cardWidget,
                             );
                           },
                         ),
@@ -1762,7 +2154,39 @@ class _HomeScreenState extends State<HomeScreen> {
                     );
                   }).toList(),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                Center(
+                  child: Column(
+                    children: [
+                      Text(
+                        _s.stickyPreviewLabel,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white54,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _quickNoteCtrl,
+                        builder: (ctx, val, _) {
+                          final now = DateTime.now();
+                          final hh = now.hour.toString().padLeft(2, '0');
+                          final mm = now.minute.toString().padLeft(2, '0');
+                          return StickyNotePreview(
+                            key: const ValueKey('sticky_note_live_preview'),
+                            message: val.text,
+                            theme: _stickyTheme,
+                            footer: '💌 $hh:$mm',
+                            placeholder: _s.stickyPreviewPlaceholder,
+                            size: 164,
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _quickNoteCtrl,
                   maxLines: 2,
@@ -1819,6 +2243,9 @@ class _HomeScreenState extends State<HomeScreen> {
             nightEndMin: _nightEndMin,
             nightBright: _nightBright,
             pwrSwitch: _pwrSwitch,
+            ecoMode: _ecoMode,
+            ecoMin: _ecoMin,
+            telegramEnabled: _remoteEnabled,
             savingSettings: _savingDisplaySettings,
             otaUploading: _otaUploading,
             otaProgress: _otaProgress,
@@ -1838,6 +2265,15 @@ class _HomeScreenState extends State<HomeScreen> {
             onNightEndChanged: (m) => setState(() => _nightEndMin = m),
             onNightBrightChanged: (b) => setState(() => _nightBright = b),
             onPwrSwitchChanged: _handleTogglePwrSwitch,
+            onEcoModeChanged: (val) {
+              setState(() => _ecoMode = val);
+              _saveDisplayAndNight(ecoMode: val, showToastOnSuccess: false);
+            },
+            onEcoMinChanged: (mins) {
+              setState(() => _ecoMin = mins);
+              _saveDisplayAndNight(ecoMin: mins, showToastOnSuccess: false);
+            },
+            onCalibrateBattery: _handleCalibrateBattery,
             onSaveDisplayNight: () => _saveDisplayAndNight(),
             onPickAndUploadOta: _handlePickAndUploadOta,
           ),
@@ -1938,6 +2374,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           label: Text(_s.showAppQr),
                         ),
                         OutlinedButton.icon(
+                          key: const ValueKey('show_wifi_qr_btn'),
+                          onPressed: () => _guard(
+                            () => _api.triggerFrameQr('wifi'),
+                            errorPrefix: _s.openQrErrorPrefix,
+                          ),
+                          icon: const Icon(Icons.wifi_rounded, size: 18),
+                          label: Text(_s.showWifiQr),
+                        ),
+                        OutlinedButton.icon(
                           onPressed: () => _guard(
                             () => _api.triggerFrameQr('off'),
                             errorPrefix: _s.closeQrErrorPrefix,
@@ -1955,7 +2400,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
           const SizedBox(height: 12),
 
-          // 5. Inline Home Wi-Fi (STA + mDNS) Card
+          // 5. Inline Wi-Fi (STA + mDNS) Card
           Opacity(
             opacity: ready ? 1.0 : 0.5,
             child: AbsorbPointer(
@@ -2134,7 +2579,24 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF090B10),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0E131F),
+        backgroundColor: const Color(0xFF0F1522),
+        elevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(
+            height: 1,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Colors.white.withValues(alpha: 0.02),
+                  Colors.white.withValues(alpha: 0.12),
+                  const Color(0xFF00C2FF).withValues(alpha: 0.20),
+                  Colors.white.withValues(alpha: 0.02),
+                ],
+              ),
+            ),
+          ),
+        ),
         titleSpacing: 12,
         title: Row(
           children: [
@@ -2197,9 +2659,22 @@ class _HomeScreenState extends State<HomeScreen> {
           _buildDeviceTab(ready, g),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: const Color(0xFF0E131F),
-        selectedIndex: _tabIndex,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.45),
+              blurRadius: 16,
+              offset: const Offset(0, -4),
+            ),
+          ],
+        ),
+        child: NavigationBar(
+          backgroundColor: const Color(0xFF0F1522),
+          selectedIndex: _tabIndex,
         onDestinationSelected: (idx) {
           setState(() {
             _tabIndex = idx;
@@ -2239,64 +2714,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _SerialPhotoThumb extends StatefulWidget {
-  final FrameApiService api;
-  final String name;
-  final int size;
-
-  const _SerialPhotoThumb({
-    super.key,
-    required this.api,
-    required this.name,
-    required this.size,
-  });
-
-  @override
-  State<_SerialPhotoThumb> createState() => _SerialPhotoThumbState();
-}
-
-class _SerialPhotoThumbState extends State<_SerialPhotoThumb> {
-  late Future<Uint8List> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = widget.api.fetchPhotoThumb(widget.name, widget.size);
-  }
-
-  @override
-  void didUpdateWidget(covariant _SerialPhotoThumb oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.name != widget.name || oldWidget.size != widget.size) {
-      _future = widget.api.fetchPhotoThumb(widget.name, widget.size);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List>(
-      future: _future,
-      builder: (ctx, snap) {
-        if (snap.hasData) {
-          return Image.memory(snap.data!, fit: BoxFit.cover);
-        }
-        if (snap.hasError) {
-          return const Center(
-            child: Icon(Icons.broken_image, size: 20, color: Colors.white30),
-          );
-        }
-        return const Center(
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        );
-      },
+      ),
     );
   }
 }
@@ -2348,6 +2766,93 @@ class _HostEditDialogState extends State<_HostEditDialog> {
         FilledButton(
           onPressed: () => Navigator.pop(context, _ctrl.text),
           child: Text(widget.s.connectBtn),
+        ),
+      ],
+    );
+  }
+}
+
+class _BatteryCalibDialog extends StatefulWidget {
+  final String currentV;
+  final AppStrings s;
+
+  const _BatteryCalibDialog({required this.currentV, required this.s});
+
+  @override
+  State<_BatteryCalibDialog> createState() => _BatteryCalibDialogState();
+}
+
+class _BatteryCalibDialogState extends State<_BatteryCalibDialog> {
+  late final TextEditingController _ctrl;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: widget.currentV == '0.00' ? '' : widget.currentV,
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final v = double.tryParse(_ctrl.text.trim().replaceAll(',', '.'));
+    if (v == null || v < 3.0 || v > 4.5) {
+      setState(() => _err = widget.s.batCalibInvalidMsg);
+      return;
+    }
+    Navigator.pop(context, (v * 1000).round());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: const Color(0xFF131721),
+      title: Text(
+        widget.s.batCalibTitle,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.s.batCalibHint(widget.currentV),
+            style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _ctrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: widget.s.batCalibFieldLabel,
+              hintText: '3.92',
+              errorText: _err,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.s.cancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, 0),
+          child: Text(widget.s.batCalibResetBtn),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(widget.s.applyColorBtn),
         ),
       ],
     );

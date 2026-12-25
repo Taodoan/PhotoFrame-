@@ -4,8 +4,14 @@
 #include <DNSServer.h>
 #include <Preferences.h>
 
-enum QrMode { QR_NONE = 0, QR_APP_PAIR = 1 };
-enum BootMenuState { MENU_NONE = 0, MENU_QR_APP = 1, MENU_RESET_KEYS = 2 };
+enum QrMode { QR_NONE = 0, QR_APP_PAIR = 1, QR_WIFI = 2 };
+enum BootMenuState {
+  MENU_NONE = 0,
+  MENU_QR_APP = 1,
+  MENU_QR_WIFI = 2,
+  MENU_RESET_KEYS = 3,
+  MENU_FACTORY_RESET = 4
+};
 
 extern WebServer server;
 extern DNSServer dnsServer;
@@ -21,6 +27,12 @@ extern uint16_t slideshowSec;
 extern uint32_t slideshowIntervalMs;
 extern uint32_t lastSlideshowAt;
 extern uint8_t currentBrightness;
+extern String activeAlbumId;
+extern bool uiLangEn;
+
+inline const char *tr(const char *vi, const char *en) {
+  return uiLangEn ? en : vi;
+}
 
 // Trạng thái Wi-Fi AP & STA (Chỉ chạy 1 chế độ tại 1 thời điểm: STA ưu tiên, AP dự phòng)
 extern String apSsid;
@@ -37,8 +49,11 @@ extern bool pendingWifiConnect;
 extern BootMenuState bootMenuState;
 extern uint32_t bootMenuAt;
 extern volatile QrMode qrMode;
+extern volatile int pendingQrMode;
 extern volatile bool triggerQrClose;
 extern volatile bool triggerPairSuccess;
+extern uint8_t wifiQrPage;
+extern bool tempApForQr;
 extern uint32_t qrShownAt;
 extern String currentPairPin;
 extern uint8_t pairPinFailCount;
@@ -67,3 +82,13 @@ extern bool powerSwitchArmed;       // Tự kích hoạt khi phát hiện GPIO 3
 extern uint32_t powerSwitchGraceUntil;
 extern bool isDisplayReady;
 extern bool isOtaInProgress;
+
+// Phase 4: Calib Pin, Eco Wi-Fi Auto-Off & Panic Rate-Limit
+extern float batDividerRatio;
+extern bool ecoModeEnabled;
+extern uint16_t ecoIdleMin;
+extern bool wifiEcoSleeping;
+extern uint32_t lastActivityAt;
+extern uint8_t authFailCount;
+extern uint32_t authFailWindowStart;
+extern uint32_t authLockedUntil;
